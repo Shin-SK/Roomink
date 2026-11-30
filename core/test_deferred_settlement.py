@@ -69,6 +69,81 @@ class DeferredSettlementTests(TestCase):
         self.assertEqual(data['confirmed_unpaid'], {'amount': 0, 'date': str(self.day)})
         self.assertIsNone(data['carryover_opening_amount'])
 
+    def test_optional_checklist_never_freezes_money_and_all_views_follow_expense_changes(self):
+        from core.models import CastCheckoutExpenseSnapshot, CastExpense
+        self.checkout()
+        checkout = CastDailyCheckout.objects.get(cast=self.cast, date=self.day)
+        self.assertEqual(checkout.estimated_pay, 0)
+        self.assertEqual(checkout.total_sales, 0)
+        self.assertIsNone(checkout.daily_expense_total)
+        self.assertFalse(CastCheckoutExpenseSnapshot.objects.filter(checkout=checkout).exists())
+        self.fixed.amount = 7000
+        self.fixed.save()
+        CastExpense.objects.create(store=self.store, cast=self.cast, date=self.day,
+                                   name='個別雑費', amount=1000)
+        data = self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data
+        row = self.manager_client.get('/api/op/daily-settlement/', {'date': str(self.day)}).data['rows'][0]
+        detail = self.manager_client.get(f'/api/cast-checkouts/{checkout.pk}/').data
+        self.assertEqual(data['compensation'], 6000)
+        self.assertEqual(data['checkout']['compensation_amount'], 6000)
+        self.assertEqual(row['compensation'], 6000)
+        self.assertEqual(detail['compensation_amount'], 6000)
+        self.assertEqual(detail['expense_snapshots'], [])
+        # Without a checklist the same financial source produces the same result.
+        checkout.delete()
+        without = self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data
+        for key in ('compensation', 'expense_total', 'estimated_pay', 'carryover_opening_amount'):
+            self.assertEqual(data[key], without[key])
+
+    def test_preexisting_deferred_checklist_snapshots_are_ignored_but_preserved(self):
+        from core.models import CastCheckoutExpenseSnapshot
+        old = CastDailyCheckout.objects.create(store=self.store, cast=self.cast, date=self.day,
+            cash_handover_recorded=False, estimated_pay=1, daily_expense_total=999,
+            pay_calculation_version=1)
+        CastCheckoutExpenseSnapshot.objects.create(checkout=old, name='旧デモの値', amount=123)
+        self.assertEqual(self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data['compensation'], 9000)
+        self.assertEqual(self.manager_client.get('/api/op/daily-settlement/', {'date': str(self.day)}).data['rows'][0]['compensation'], 9000)
+        old.refresh_from_db()
+        self.assertEqual(old.estimated_pay, 1)
+        self.assertEqual(old.expense_snapshots.get().amount, 123)
+
+    def test_checklist_does_not_block_order_correction_or_cancellation(self):
+        self.checkout()
+        response = self.manager_client.post(f'/api/orders/{self.order.pk}/correct-accounting/', {
+            'reason': '任意チェック後の訂正', 'expected_updated_at': self.order.updated_at.isoformat(),
+            'payment_method': 'PAYPAY'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.order.refresh_from_db()
+        with patch('core.views.notify_order_cancelled'):
+            response = self.manager_client.post(f'/api/orders/{self.order.pk}/cancel/', {
+                'expected_updated_at': self.order.updated_at.isoformat()}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        checkout = CastDailyCheckout.objects.get(cast=self.cast, date=self.day)
+        self.assertEqual(checkout.total_sales, 0)
+        data = self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data
+        self.assertEqual(data['compensation'], 0)
+
+    def test_checklist_csv_uses_same_reference_as_list(self):
+        import csv,io
+        self.checkout()
+        response = self.manager_client.get('/api/cast-checkouts/export_csv/', {'date': str(self.day)})
+        self.assertEqual(response.status_code, 200)
+        rows = list(csv.reader(io.StringIO(response.content.decode('utf-8-sig'))))
+        self.assertEqual(rows[1][3:6], ['1', '24000', '14000'])
+
+    def test_locked_daily_amounts_survive_expense_change_with_and_without_checklist(self):
+        self.checkout()
+        locked = self.manager_client.post('/api/op/daily-settlement/lock/', {'date': str(self.day)}, format='json')
+        self.assertEqual(locked.status_code, 200, locked.data)
+        self.fixed.amount = 8000
+        self.fixed.save()
+        data = self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data
+        self.assertEqual(data['compensation'], 9000)
+        self.assertEqual(data['checkout']['compensation_amount'], 9000)
+        self.assertFalse(data['can_submit'])
+        CastDailyCheckout.objects.get(cast=self.cast, date=self.day).delete()
+        self.assertEqual(self.cast_client.get('/api/cast/checkout/', {'date': str(self.day)}).data['compensation'], 9000)
+
     def test_unpaid_is_latest_confirmed_total_not_sum_or_cash_difference(self):
         for i, amount in enumerate([10000, 3000]):
             response = self.manager_client.post(self.url, self.payload(date=str(self.day + timedelta(days=i)),

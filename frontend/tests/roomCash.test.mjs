@@ -347,3 +347,19 @@ test('deferred checkout sends a checklist without turning an empty amount into z
     assert.equal(calls[0].checklist_json.cash_confirmed, true)
   } finally { parent.unmount() }
 })
+
+test('submitted optional checklist uses current calculation instead of its old saved compensation', async () => {
+  const parent = await mountPanel({}, {}, '../src/pages/cast/CastMypage.vue', code => code
+    .replace(/import LayoutCast from [^\n]+/, 'const LayoutCast = {}')
+    .replace(/import RoomCashPanel from [^\n]+/, 'const RoomCashPanel = {}')
+    .replace(/import CastAttendanceCard from [^\n]+/, 'const CastAttendanceCard = {}')
+    .replace(/onMounted\(async \(\) =>/, '(() => {})(async () =>'))
+  try {
+    parent.state.checkoutData = { settlement_mode: 'DEFERRED', compensation: 6000,
+      checkout: { status: 'SUBMITTED', compensation_amount: 9000 } }
+    assert.equal(parent.state.checkoutCarryover.compensation, 6000)
+    parent.state.checkoutData = { settlement_mode: 'LEGACY', compensation: 6000,
+      checkout: { status: 'SUBMITTED', compensation_amount: 9000 } }
+    assert.equal(parent.state.checkoutCarryover.compensation, 9000)
+  } finally { parent.unmount() }
+})

@@ -415,7 +415,7 @@ function createAdjustmentFromCheckout() {
                 </div>
               </details>
 
-              <div v-if="detail.cash_handover_recorded === false" class="alert alert-info small">後日経理確認方式の退勤チェックです。受取金額・未受取額の自動計算は行っていません。金額の確認・記録は「日給一覧」の該当営業日から行ってください。</div>
+              <div v-if="detail.cash_handover_recorded === false" class="alert alert-info small">任意の退勤チェックです。送信の有無で金額は変わりません。表示額は現在の計算（日給確定後は確定時の金額）で、送信時の金額ではありません。金額の確認・記録は「日給一覧」の該当営業日から行ってください。</div>
               <div v-else class="border rounded p-3 mb-3 bg-light">
                 <div class="fw-bold small mb-2"><i class="ti ti-wallet"></i> 現金精算</div>
                 <div class="row g-2 small mb-3">

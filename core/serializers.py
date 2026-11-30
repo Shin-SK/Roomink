@@ -602,6 +602,8 @@ class CastDailyCheckoutSerializer(serializers.ModelSerializer):
         } for item in obj.cash_corrections.all()]
 
     def get_compensation_amount(self, obj) -> int:
+        if not obj.cash_handover_recorded:
+            return 0  # Replaced by the shared, read-only reference below.
         from .views import _checkout_compensation
         return _checkout_compensation(obj)
 
@@ -632,6 +634,11 @@ class CastDailyCheckoutSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         result = super().to_representation(instance)
         if not instance.cash_handover_recorded:
+            from .services.settlement_policy import checklist_financial_reference
+            reference = checklist_financial_reference(instance.cast, instance.date)
+            result.update({key: value for key, value in reference.items() if key in result})
+            result['compensation_amount'] = reference['compensation']
+            result['expense_snapshots'] = []
             for key in ("room_cash_taken_amount", "actual_take_home_amount", "office_cash_paid_amount", "cash_returned_to_room_amount"):
                 result[key] = None
         return result

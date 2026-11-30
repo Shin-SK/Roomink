@@ -781,7 +781,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 }
             checkouts = []
             for (cast_id, date), cast in sorted(groups.items()):
-                checkout = CastDailyCheckout.objects.select_for_update().filter(store=order.store, cast_id=cast_id, date=date).first()
+                checkout = CastDailyCheckout.objects.select_for_update().filter(store=order.store, cast_id=cast_id, date=date, cash_handover_recorded=True).first()
                 if checkout:
                     previous = totals(cast, date, checkout.pay_calculation_version)
                     if checkout.total_sales != previous["total_sales"]:
@@ -1040,7 +1040,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                                 pay_version=checkout.pay_calculation_version if checkout else CURRENT_PAY_VERSION,
                             ),
                             **payment_financial_summary(order.store, get_done_orders_for_business_range(order.store, day, day).filter(cast=order.cast))}
-                checkout = CastDailyCheckout.objects.select_for_update().filter(store=order.store, cast=order.cast, date=day).first()
+                checkout = CastDailyCheckout.objects.select_for_update().filter(store=order.store, cast=order.cast, date=day, cash_handover_recorded=True).first()
                 cash_review = request.data.get("checkout_cash_review")
                 cash_correction = None
                 if checkout and (cash_review is not None or checkout.room_cash_taken_amount or checkout.office_cash_paid_amount):
@@ -1952,7 +1952,7 @@ def _compute_payment_summary(store, cast, d):
 def _cast_expense_totals(cast, d, done_count):
     """退勤画面と日給一覧で同じ雑費を使う。提出済み固定雑費は当時の値を維持。"""
     checkout = CastDailyCheckout.objects.filter(cast=cast, date=d).first()
-    if checkout and checkout.status != CastDailyCheckout.Status.RETURNED:
+    if checkout and checkout.cash_handover_recorded and checkout.status != CastDailyCheckout.Status.RETURNED:
         fixed_expense_total = sum(
             checkout.expense_snapshots.values_list("amount", flat=True)
         )
@@ -1965,7 +1965,7 @@ def _cast_expense_totals(cast, d, done_count):
         exp.amount * (done_count if exp.per_order else 1)
         for exp in CastExpense.objects.filter(store=cast.store, cast=cast, date=d)
     )
-    if checkout and checkout.status != CastDailyCheckout.Status.RETURNED and checkout.daily_expense_total is not None:
+    if checkout and checkout.cash_handover_recorded and checkout.status != CastDailyCheckout.Status.RETURNED and checkout.daily_expense_total is not None:
         daily_expense_total = checkout.daily_expense_total
     return {
         "fixed_expense_total": fixed_expense_total,
@@ -2137,7 +2137,7 @@ class CastCheckoutView(APIView):
         existing = CastDailyCheckout.objects.filter(cast=cast, date=today).select_related("reviewed_by").prefetch_related("expense_snapshots").first()
         from .services.settlement_policy import uses_deferred_settlement
         deferred = uses_deferred_settlement(cast.store, today, existing)
-        pay_version = existing.pay_calculation_version if existing and existing.status != CastDailyCheckout.Status.RETURNED else CURRENT_PAY_VERSION
+        pay_version = existing.pay_calculation_version if existing and existing.cash_handover_recorded and existing.status != CastDailyCheckout.Status.RETURNED else CURRENT_PAY_VERSION
         sales = _compute_cast_done_sales(cast, today, pay_version=pay_version)
         fee = _compute_payment_summary(cast.store, cast, today)
         expenses = _cast_expense_totals(cast, today, sales["done_count"])
@@ -2145,20 +2145,20 @@ class CastCheckoutView(APIView):
             sales["estimated_pay"], fee["net_sales_after_payment_fee"], expenses,
         )
 
-        if existing and existing.status != CastDailyCheckout.Status.RETURNED:
+        if existing and existing.cash_handover_recorded and existing.status != CastDailyCheckout.Status.RETURNED:
             fixed_items = existing.expense_snapshots.all()
         else:
             fixed_items = CastExpenseTemplate.objects.filter(cast=cast, is_active=True).order_by("id")
         template_data = [
             {"id": item.id, "name": item.name,
-             "amount": item.amount if (sales["done_count"] or (existing and existing.status != CastDailyCheckout.Status.RETURNED)) else 0,
+             "amount": item.amount if (sales["done_count"] or (existing and existing.cash_handover_recorded and existing.status != CastDailyCheckout.Status.RETURNED)) else 0,
              "memo": item.memo}
             for item in fixed_items
         ]
 
         from .services.sales import cash_received_total
         from .accounting_views import latest_unpaid
-        return Response({
+        result = {
             "date": today.isoformat(),
             "settlement_mode": "DEFERRED" if deferred else "LEGACY",
             "confirmed_unpaid": latest_unpaid(cast, today) if deferred else None,
@@ -2178,7 +2178,11 @@ class CastCheckoutView(APIView):
             "expense_templates": template_data,
             "checkout": CastDailyCheckoutSerializer(existing).data if existing else None,
             "can_submit": today not in locked and (existing is None or existing.status == CastDailyCheckout.Status.RETURNED),
-        })
+        }
+        if deferred:
+            from .services.settlement_policy import checklist_financial_reference
+            result.update(checklist_financial_reference(cast, today))
+        return Response(result)
 
     def post(self, request):
         from .services.cast_checkout_dates import checkout_context
@@ -2219,6 +2223,21 @@ class CastCheckoutView(APIView):
             )
 
         cast_memo = request.data.get("cast_memo", "") or ""
+
+        if deferred:
+            # A voluntary checklist is not a financial submission. In particular,
+            # never freeze expenses, rates, sales or create a cash/envelope record.
+            instance = existing or CastDailyCheckout(store=cast.store, cast=cast, date=today,
+                                                     cash_handover_recorded=False)
+            instance.checklist_json = checklist_json
+            instance.cast_memo = cast_memo
+            instance.registration_source = "CAST"
+            instance.registered_by = request.user
+            instance.status = CastDailyCheckout.Status.SUBMITTED
+            instance.submitted_at = timezone.now()
+            instance.reviewed_at = instance.reviewed_by = None
+            instance.save()
+            return Response(CastDailyCheckoutSerializer(instance).data, status=status.HTTP_201_CREATED)
 
         sales = _compute_cast_done_sales(cast, today)
         fee = _compute_payment_summary(cast.store, cast, today)
@@ -2506,7 +2525,7 @@ class CastOrderCompleteView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if order_day < current_day and CastDailyCheckout.objects.filter(
-                store=cast.store, cast=cast, date=order_day,
+                store=cast.store, cast=cast, date=order_day, cash_handover_recorded=True,
             ).exclude(status=CastDailyCheckout.Status.RETURNED).exists():
                 return Response(
                     {"detail": "この営業日は精算提出済みです。店舗で精算を差し戻してから接客終了し、精算を再提出してください。"},
@@ -4424,13 +4443,14 @@ class CastCheckoutViewSet(viewsets.ModelViewSet):
             "実際の持ち帰り金額", "提出日時", "確認者", "確認日時", "manager_memo", "cast_memo",
         ])
         for c in queryset:
+            values = CastDailyCheckoutSerializer(c).data
             writer.writerow([
                 c.date.isoformat(),
                 c.cast.name,
                 c.get_status_display(),
-                c.done_count,
-                c.total_sales,
-                c.estimated_pay,
+                values['done_count'],
+                values['total_sales'],
+                values['estimated_pay'],
                 c.actual_take_home_amount if c.cash_handover_recorded else "未記録（後日経理確認）",
                 c.submitted_at.strftime("%Y-%m-%d %H:%M") if c.submitted_at else "",
                 c.reviewed_by.username if c.reviewed_by else "",
@@ -8109,7 +8129,7 @@ class DailySettlementView(APIView):
         total_cash_sales = 0
         total_net = 0
 
-        pay_versions = dict(CastDailyCheckout.objects.filter(store=store, date=d)
+        pay_versions = dict(CastDailyCheckout.objects.filter(store=store, date=d, cash_handover_recorded=True)
                             .exclude(status=CastDailyCheckout.Status.RETURNED)
                             .values_list("cast_id", "pay_calculation_version"))
 

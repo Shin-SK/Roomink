@@ -109,7 +109,7 @@ const checkoutIsReadOnly = computed(() => {
 const checkoutDeferred = computed(() => checkoutData.value?.settlement_mode === 'DEFERRED')
 
 const checkoutCarryover = computed(() => {
-  const saved = checkoutIsReadOnly.value ? checkoutData.value?.checkout : null
+  const saved = checkoutIsReadOnly.value && !checkoutDeferred.value ? checkoutData.value?.checkout : null
   const opening = Number(saved?.carryover_opening_amount ?? checkoutData.value?.carryover_opening_amount ?? 0)
   const compensation = Number(saved?.compensation_amount ?? checkoutData.value?.compensation ?? 0)
   const roomCash = Number((checkoutIsReadOnly.value ? checkoutData.value?.checkout?.room_cash_taken_amount : checkoutForm.value.room_cash_taken_amount) ?? 0)
@@ -1003,6 +1003,7 @@ function formatMonthDay(dateStr) {
 
         <!-- 退勤 -->
         <div class="rk-section-header"><i class="ti ti-door-exit"></i> {{ checkoutDeferred ? '当日分の確認・退勤チェック' : '精算の提出' }}</div>
+        <p v-if="checkoutDeferred" class="small text-muted">精算の提出は不要です。退勤チェックは任意で、送信の有無で金額は変わりません。金額の確認・記録は経理が後から行います。</p>
         <label for="checkout-business-date" class="form-label small">{{ checkoutDeferred ? '確認する営業日' : '精算する営業日' }}</label>
         <input id="checkout-business-date" v-model="checkoutDate" type="date" class="form-control mb-2" :max="checkoutData?.current_business_date" :disabled="checkoutSaving || showCheckoutModal" @change="loadCheckout">
         <details v-if="checkoutData?.pending_dates?.length" class="small mb-2"><summary class="text-muted">未提出 {{ checkoutData.pending_dates.length }}日分</summary><button v-for="day in checkoutData.pending_dates" :key="day" class="btn btn-link btn-sm" :disabled="checkoutSaving || showCheckoutModal" @click="checkoutDate = day; loadCheckout()">{{ formatMonthDay(day) }}分</button></details>
@@ -1064,7 +1065,7 @@ function formatMonthDay(dateStr) {
                   <div class="d-flex justify-content-between gap-2 mt-2"><span>お客様から受け取った現金</span><strong>{{ formatYen(checkoutData?.cash_sales_total ?? 0) }}</strong></div>
                   <div class="d-flex justify-content-between gap-2 mt-2 border-top pt-2"><span>店へ残す目安</span><strong>{{ formatYen(Math.max(0, Number(checkoutData?.cash_sales_total ?? 0) - checkoutCarryover.compensation)) }}</strong></div>
                   <div v-if="checkoutCarryover.compensation > Number(checkoutData?.cash_sales_total ?? 0)" class="small mt-2">当日分の報酬は、現金預りより {{ formatYen(checkoutCarryover.compensation - Number(checkoutData?.cash_sales_total ?? 0)) }} 多い計算です。受け取り方は店舗へ確認してください。</div>
-                  <p class="small text-muted mt-3 mb-0">前回の過不足は含みません。実際に受け取る額・店へ残す額は、これまでどおりLINEで確認してください。ここで金額を入力する必要はありません。</p>
+                  <p class="small text-muted mt-3 mb-0">前回の過不足は含みません。実際に受け取る額・店へ残す額は、これまでどおりLINEで確認してください。退勤チェックは任意で、送信しても金額は確定しません。日給確定前は最新の設定・売上から計算します。</p>
                   <div class="border-top pt-2 mt-3 small">経理が確認した未受取額：<strong>{{ checkoutData?.confirmed_unpaid ? formatYen(checkoutData.confirmed_unpaid.amount) : '未確認' }}</strong><span v-if="checkoutData?.confirmed_unpaid">（{{ checkoutData.confirmed_unpaid.date }}時点）</span><div class="text-muted">この額は当日分へ自動で加算しません。</div></div>
                 </div>
                 <template v-if="!checkoutDeferred">
