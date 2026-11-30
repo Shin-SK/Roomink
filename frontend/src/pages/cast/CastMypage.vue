@@ -1006,15 +1006,15 @@ function formatMonthDay(dateStr) {
         <p v-if="checkoutDeferred" class="small text-muted">精算の提出は不要です。退勤チェックは任意で、送信の有無で金額は変わりません。金額の確認・記録は経理が後から行います。</p>
         <label for="checkout-business-date" class="form-label small">{{ checkoutDeferred ? '確認する営業日' : '精算する営業日' }}</label>
         <input id="checkout-business-date" v-model="checkoutDate" type="date" class="form-control mb-2" :max="checkoutData?.current_business_date" :disabled="checkoutSaving || showCheckoutModal" @change="loadCheckout">
-        <details v-if="checkoutData?.pending_dates?.length" class="small mb-2"><summary class="text-muted">未提出 {{ checkoutData.pending_dates.length }}日分</summary><button v-for="day in checkoutData.pending_dates" :key="day" class="btn btn-link btn-sm" :disabled="checkoutSaving || showCheckoutModal" @click="checkoutDate = day; loadCheckout()">{{ formatMonthDay(day) }}分</button></details>
+        <details v-if="checkoutData?.pending_dates?.length" class="small mb-2"><summary class="text-muted">{{ checkoutDeferred ? '未送信' : '未提出' }} {{ checkoutData.pending_dates.length }}日分</summary><button v-for="day in checkoutData.pending_dates" :key="day" class="btn btn-link btn-sm" :disabled="checkoutSaving || showCheckoutModal" @click="checkoutDate = day; loadCheckout()">{{ formatMonthDay(day) }}分</button></details>
         <div v-if="checkoutLoading" class="small text-muted mb-2" role="status">精算内容を読み込み中…</div>
         <div v-if="checkoutLoadError" class="alert alert-danger" role="alert">{{ checkoutLoadError }}</div>
-        <div v-if="checkoutData?.is_locked" class="alert alert-warning">この営業日は日締め済みです。訂正・提出は店舗へ確認してください。</div>
+        <div v-if="checkoutData?.is_locked" class="alert alert-warning">{{ checkoutDeferred ? 'この営業日は日給確定済みです。金額の訂正は店舗へ確認してください。' : 'この営業日は日締め済みです。訂正・提出は店舗へ確認してください。' }}</div>
 
         <div v-if="!checkoutLoading && !checkoutLoadError && checkoutData?.checkout" class="card mb-3">
           <div class="card-body">
             <div class="d-flex justify-content-between align-items-center mb-2">
-              <span class="fw-bold"><i class="ti ti-circle-check text-primary"></i> {{ checkoutData.date }}分の{{ checkoutDeferred ? '退勤チェック提出済み' : '精算提出済み' }}</span>
+              <span class="fw-bold"><i class="ti ti-circle-check text-primary"></i> {{ checkoutData.date }}分の{{ checkoutDeferred ? '退勤チェック送信済み' : '精算提出済み' }}</span>
               <span
                 class="badge"
                 :class="{
@@ -1211,7 +1211,7 @@ function formatMonthDay(dateStr) {
                   :class="checkoutReadyToSubmit ? 'btn-primary' : 'btn-outline-secondary'"
                   :disabled="checkoutSaving || !checkoutReadyToSubmit"
                   @click="submitCheckout"
-                >{{ checkoutSaving ? '送信中...' : checkoutDeferred ? '退勤チェックを提出する' : '精算を提出する' }}</button>
+                >{{ checkoutSaving ? '送信中...' : checkoutDeferred ? '退勤チェックを送信する（任意）' : '精算を提出する' }}</button>
                 <div v-if="!checkoutIsReadOnly && !checkoutReadyToSubmit" class="small text-muted text-center mt-2">{{ checkoutDeferred ? '退勤チェックをすべて完了すると送信できます。金額入力は不要です。' : '受取額の入力と退勤チェックをすべて完了すると送信できます。' }}</div>
                 <button v-if="checkoutIsReadOnly" class="btn btn-outline-secondary w-100" @click="showCheckoutModal = false">閉じる</button>
               </div>
