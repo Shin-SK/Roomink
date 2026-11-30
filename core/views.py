@@ -84,6 +84,7 @@ from .serializers import (
     CastDailyCheckoutSerializer,
     CastExpenseSerializer,
     CastExpenseTemplateSerializer,
+    CastExpenseRestoreSerializer,
     CastExpenseTemplateHistorySerializer,
     CastNoteSerializer,
     CastNoteCastSerializer,
@@ -4001,6 +4002,7 @@ class CastExpenseViewSet(viewsets.ModelViewSet):
 # CastExpenseTemplate — manager only（固定雑費テンプレ）
 # ──────────────────────────────────────
 
+@method_decorator(transaction.atomic, name="dispatch")
 class CastExpenseTemplateViewSet(viewsets.ModelViewSet):
     """キャスト別固定雑費テンプレの CRUD — manager のみ。削除は不可（is_activeで無効化）"""
     permission_classes = [IsAuthenticated, IsManager]
@@ -4028,6 +4030,7 @@ class CastExpenseTemplateViewSet(viewsets.ModelViewSet):
 
     def update(self, request, *args, **kwargs):
         self.check_manager(request)
+        Store.objects.select_for_update().get(pk=get_user_store(request).pk)
         return super().update(request, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
@@ -4035,6 +4038,7 @@ class CastExpenseTemplateViewSet(viewsets.ModelViewSet):
         return super().partial_update(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        serializer.validated_data.pop("expected_updated_at", None)
         instance = serializer.save(store=get_user_store(self.request))
         CastExpenseTemplateHistory.objects.create(
             template=instance, cast=instance.cast,
@@ -4045,6 +4049,9 @@ class CastExpenseTemplateViewSet(viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        expected = serializer.validated_data.pop("expected_updated_at", None)
+        self._check_revision(serializer.instance, expected)
+        self._preserve_current(serializer.instance)
         previous_is_active = serializer.instance.is_active
         instance = serializer.save()
         if "is_active" in serializer.validated_data and instance.is_active != previous_is_active:
@@ -4063,12 +4070,55 @@ class CastExpenseTemplateViewSet(viewsets.ModelViewSet):
             edited_by=self.request.user,
         )
 
+    def _check_revision(self, instance, expected):
+        if expected is not None and expected != instance.updated_at:
+            from rest_framework.exceptions import APIException
+            error = APIException("雑費設定が更新されています。一覧を読み直して確認してください。")
+            error.status_code = 409
+            raise error
+
+    def _record(self, instance, action):
+        return CastExpenseTemplateHistory.objects.create(
+            template=instance, cast=instance.cast, name=instance.name,
+            amount=instance.amount, memo=instance.memo, is_active=instance.is_active,
+            action=action, edited_by=self.request.user,
+        )
+
+    def _preserve_current(self, instance):
+        # Legacy/admin-created templates may have no matching recorded state.
+        latest = instance.history.order_by("-edited_at", "-pk").first()
+        fields = ("cast_id", "name", "amount", "memo", "is_active")
+        if latest is None or any(getattr(latest, key) != getattr(instance, key) for key in fields):
+            self._record(instance, CastExpenseTemplateHistory.Action.BASELINE)
+
+    @extend_schema(request=CastExpenseRestoreSerializer, responses=CastExpenseTemplateSerializer)
+    @action(detail=True, methods=["post"])
+    def restore(self, request, pk=None):
+        self.check_manager(request)
+        Store.objects.select_for_update().get(pk=get_user_store(request).pk)
+        instance = self.get_object()
+        data = CastExpenseRestoreSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        self._check_revision(instance, data.validated_data["expected_updated_at"])
+        history = get_object_or_404(
+            CastExpenseTemplateHistory, pk=data.validated_data["history_id"],
+            template=instance, cast=instance.cast,
+        )
+        fields = ("name", "amount", "memo", "is_active")
+        if any(getattr(instance, key) != getattr(history, key) for key in fields):
+            self._preserve_current(instance)
+            for key in fields:
+                setattr(instance, key, getattr(history, key))
+            instance.save(update_fields=[*fields, "updated_at"])
+            self._record(instance, CastExpenseTemplateHistory.Action.RESTORE)
+        return Response(self.get_serializer(instance).data)
+
 
 class CastExpenseTemplateHistoryViewSet(viewsets.ReadOnlyModelViewSet):
     """固定雑費テンプレ履歴の閲覧 — manager のみ"""
     permission_classes = [IsAuthenticated, IsManager]
     serializer_class = CastExpenseTemplateHistorySerializer
-    queryset = CastExpenseTemplateHistory.objects.select_related("cast", "edited_by").order_by("-edited_at")
+    queryset = CastExpenseTemplateHistory.objects.select_related("cast", "edited_by").order_by("-edited_at", "-pk")
     filterset_fields = {
         "template": ["exact"],
         "cast": ["exact"],
