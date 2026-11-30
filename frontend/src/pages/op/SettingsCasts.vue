@@ -711,33 +711,20 @@ async function restoreExpense(h) {
                 <div v-else-if="!expenseHistory.length" class="text-muted small py-1">
                   履歴はありません
                 </div>
-                <div v-else class="table-responsive">
-                  <table class="table table-sm mb-0">
-                    <thead>
-                      <tr>
-                        <th>日時</th>
-                        <th>操作者</th>
-                        <th>アクション</th>
-                        <th>名称</th>
-                        <th>金額</th>
-                        <th>メモ</th>
-                        <th>状態</th>
-                        <th>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="h in expenseHistory" :key="h.id">
-                        <td class="text-nowrap small">{{ new Date(h.edited_at).toLocaleString('ja-JP') }}</td>
-                        <td class="small">{{ h.edited_by_name || '-' }}</td>
-                        <td class="small">{{ expenseActionLabel(h.action) }}</td>
-                        <td class="small">{{ h.name }}</td>
-                        <td class="small">¥{{ h.amount }}</td>
-                        <td class="small">{{ h.memo || '-' }}</td>
-                        <td class="small">{{ h.is_active ? '有効' : '無効' }}</td>
-                        <td class="small"><button v-if="canRestoreExpense(h)" type="button" class="btn btn-outline-primary btn-sm text-nowrap" :disabled="expenseRestoring || expenseSaving" @click="restoreExpense(h)">この設定に戻す</button><span v-else class="text-muted">{{ h.template ? '現在の設定' : '復元不可' }}</span></td>
-                      </tr>
-                    </tbody>
-                  </table>
+                <div v-else class="vstack gap-2">
+                  <div v-for="h in expenseHistory" :key="h.id" class="border rounded bg-white p-2">
+                    <div class="d-flex flex-wrap justify-content-between gap-2">
+                      <span class="fw-semibold text-break">{{ h.name }} · ¥{{ Number(h.amount).toLocaleString() }}</span>
+                      <span class="small">{{ h.is_active ? '有効' : '無効' }}</span>
+                    </div>
+                    <div class="small text-muted text-break">{{ new Date(h.edited_at).toLocaleString('ja-JP') }} · {{ expenseActionLabel(h.action) }}</div>
+                    <div class="small text-muted text-break">操作者：{{ h.edited_by_name || '-' }}</div>
+                    <p v-if="h.memo" class="small text-break my-1">{{ h.memo }}</p>
+                    <div class="mt-2">
+                      <button v-if="canRestoreExpense(h)" type="button" class="btn btn-outline-primary btn-sm" :disabled="expenseRestoring || expenseSaving" @click="restoreExpense(h)">この設定に戻す</button>
+                      <span v-else class="small text-muted">{{ h.template ? '現在と同じ設定' : '復元不可' }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
