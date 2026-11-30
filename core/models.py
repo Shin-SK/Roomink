@@ -1927,6 +1927,8 @@ class CastExpenseTemplate(models.Model):
 
 class CastExpenseTemplateHistory(models.Model):
     class Action(models.TextChoices):
+        BASELINE = "BASELINE", "変更前の設定"
+        RESTORE = "RESTORE", "復元"
         CREATE = "CREATE", "新規作成"
         UPDATE = "UPDATE", "更新"
         ACTIVATE = "ACTIVATE", "有効化"

@@ -484,14 +484,29 @@ class CastExpenseSerializer(serializers.ModelSerializer):
 
 class CastExpenseTemplateSerializer(serializers.ModelSerializer):
     cast_name = serializers.CharField(source="cast.name", read_only=True)
+    expected_updated_at = serializers.DateTimeField(write_only=True, required=False)
 
     class Meta:
         model = CastExpenseTemplate
         fields = [
             "id", "store", "cast", "cast_name", "name", "amount", "memo",
-            "is_active", "created_at", "updated_at",
+            "is_active", "created_at", "updated_at", "expected_updated_at",
         ]
-        read_only_fields = ["store"]
+        read_only_fields = ["store", "created_at", "updated_at"]
+
+    def validate_cast(self, cast):
+        request = self.context.get("request")
+        store = get_user_store(request) if request else None
+        if store is not None and cast.store_id != store.id:
+            raise serializers.ValidationError("他店舗のキャストは指定できません。")
+        if self.instance and cast.pk != self.instance.cast_id:
+            raise serializers.ValidationError("登録済み雑費のキャストは変更できません。")
+        return cast
+
+
+class CastExpenseRestoreSerializer(serializers.Serializer):
+    history_id = serializers.IntegerField(min_value=1)
+    expected_updated_at = serializers.DateTimeField()
 
 
 class CastExpenseTemplateHistorySerializer(serializers.ModelSerializer):

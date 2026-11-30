@@ -261,11 +261,12 @@ async function loadExpenseTemplates(castId) {
   expenseTemplatesError.value = ''
   try {
     const data = await api.getCastExpenseTemplates(castId)
+    if (editingId.value !== castId) return
     expenseTemplates.value = Array.isArray(data) ? data : []
   } catch (e) {
-    expenseTemplatesError.value = e.message
+    if (editingId.value === castId) expenseTemplatesError.value = e.message
   } finally {
-    expenseTemplatesLoading.value = false
+    if (editingId.value === castId) expenseTemplatesLoading.value = false
   }
 }
 
@@ -277,7 +278,7 @@ function openExpenseCreate() {
 
 function openExpenseEdit(t) {
   editingExpenseTemplateId.value = t.id
-  expenseForm.value = { name: t.name, amount: t.amount, memo: t.memo || '' }
+  expenseForm.value = { name: t.name, amount: t.amount, memo: t.memo || '', expected_updated_at: t.updated_at }
   showExpenseForm.value = true
 }
 
@@ -289,6 +290,7 @@ async function onExpenseSave() {
       name: expenseForm.value.name,
       amount: Number(expenseForm.value.amount),
       memo: expenseForm.value.memo,
+      ...(expenseForm.value.expected_updated_at ? { expected_updated_at: expenseForm.value.expected_updated_at } : {}),
     }
     if (!editingId.value) {
       if (editingExpenseTemplateId.value) {
@@ -316,6 +318,7 @@ async function onExpenseSave() {
     showExpenseForm.value = false
     if (editingId.value) {
       await loadExpenseTemplates(editingId.value)
+      if (showExpenseHistory.value) await loadExpenseHistory()
     }
   } catch (e) {
     expenseTemplatesError.value = e.message
@@ -335,8 +338,9 @@ function removePendingExpense(t) {
 async function onExpenseToggleActive(t) {
   expenseTemplatesError.value = ''
   try {
-    await api.setCastExpenseTemplateActive(t.id, !t.is_active)
+    await api.setCastExpenseTemplateActive(t.id, !t.is_active, t.updated_at)
     await loadExpenseTemplates(editingId.value)
+    if (showExpenseHistory.value) await loadExpenseHistory()
   } catch (e) {
     expenseTemplatesError.value = e.message
   }
@@ -347,12 +351,15 @@ const showExpenseHistory = ref(false)
 const expenseHistory = ref([])
 const expenseHistoryLoading = ref(false)
 const expenseHistoryError = ref('')
+const expenseRestoring = ref(false)
 
 const expenseActionLabels = {
   CREATE: '作成',
   UPDATE: '更新',
   ACTIVATE: '有効化',
   DEACTIVATE: '無効化',
+  BASELINE: '変更前の設定',
+  RESTORE: '復元',
 }
 
 function expenseActionLabel(action) {
@@ -361,17 +368,49 @@ function expenseActionLabel(action) {
 
 async function toggleExpenseHistory() {
   showExpenseHistory.value = !showExpenseHistory.value
-  if (showExpenseHistory.value) {
-    expenseHistoryLoading.value = true
-    expenseHistoryError.value = ''
-    try {
-      const data = await api.getCastExpenseTemplateHistories(editingId.value)
-      expenseHistory.value = Array.isArray(data) ? data : []
-    } catch (e) {
-      expenseHistoryError.value = e.message
-    } finally {
-      expenseHistoryLoading.value = false
-    }
+  if (showExpenseHistory.value) await loadExpenseHistory()
+}
+
+async function loadExpenseHistory() {
+  const castId = editingId.value
+  expenseHistoryLoading.value = true
+  expenseHistoryError.value = ''
+  try {
+    const data = await api.getCastExpenseTemplateHistories(castId)
+    if (editingId.value !== castId) return
+    expenseHistory.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    if (editingId.value === castId) expenseHistoryError.value = e.message
+  } finally {
+    if (editingId.value === castId) expenseHistoryLoading.value = false
+  }
+}
+
+function canRestoreExpense(h) {
+  if (expenseTemplatesLoading.value || expenseHistoryLoading.value || h.cast !== editingId.value) return false
+  const current = expenseTemplates.value.find(t => t.id === h.template)
+  return current && ['name', 'amount', 'memo', 'is_active'].some(key => current[key] !== h[key])
+}
+
+async function restoreExpense(h) {
+  if (expenseRestoring.value || expenseSaving.value || !canRestoreExpense(h)) return
+  const castId = editingId.value
+  const current = expenseTemplates.value.find(t => t.id === h.template)
+  if (!confirm(`「${current.name}」をこの履歴の設定に戻しますか？\n${h.name}：¥${Number(h.amount).toLocaleString()}（${h.is_active ? '有効' : '無効'}）\n未提出・差戻しの精算に反映されます。提出済み・日給確定済みの金額は変わりません。`)) return
+  expenseRestoring.value = true
+  expenseHistoryError.value = ''
+  try {
+    await api.restoreCastExpenseTemplate(h.template, { history_id: h.id, expected_updated_at: current.updated_at })
+    if (editingId.value !== castId) return
+    showExpenseForm.value = false
+    await loadExpenseTemplates(editingId.value)
+    await loadExpenseHistory()
+  } catch (e) {
+    if (editingId.value !== castId) return
+    expenseHistoryError.value = e.message
+    if (e.status === 409) await loadExpenseTemplates(editingId.value)
+  } finally {
+    expenseRestoring.value = false
   }
 }
 </script>
@@ -664,6 +703,7 @@ async function toggleExpenseHistory() {
             </div>
 
               <div v-if="editingId && showExpenseHistory" class="border rounded p-2 mb-2 bg-light">
+                <p class="small text-muted mb-2">以前の設定に戻すと、未提出・差戻しの精算に反映されます。提出済み・日給確定済みの金額は変わりません。戻した操作も履歴に残ります。</p>
                 <div v-if="expenseHistoryError" class="alert alert-danger py-1 px-2 small mb-2">{{ expenseHistoryError }}</div>
                 <div v-if="expenseHistoryLoading" class="text-center py-2">
                   <div class="spinner-border spinner-border-sm text-primary"></div>
@@ -682,6 +722,7 @@ async function toggleExpenseHistory() {
                         <th>金額</th>
                         <th>メモ</th>
                         <th>状態</th>
+                        <th>操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -693,6 +734,7 @@ async function toggleExpenseHistory() {
                         <td class="small">¥{{ h.amount }}</td>
                         <td class="small">{{ h.memo || '-' }}</td>
                         <td class="small">{{ h.is_active ? '有効' : '無効' }}</td>
+                        <td class="small"><button v-if="canRestoreExpense(h)" type="button" class="btn btn-outline-primary btn-sm text-nowrap" :disabled="expenseRestoring || expenseSaving" @click="restoreExpense(h)">この設定に戻す</button><span v-else class="text-muted">{{ h.template ? '現在の設定' : '復元不可' }}</span></td>
                       </tr>
                     </tbody>
                   </table>

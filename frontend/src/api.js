@@ -372,7 +372,8 @@ export const api = {
   getCastExpenseTemplates: (castId) => listRequest('GET', `/cast-expense-templates/?cast=${castId}&limit=200`),
   createCastExpenseTemplate: (body) => request('POST', '/cast-expense-templates/', body),
   updateCastExpenseTemplate: (id, body) => request('PATCH', `/cast-expense-templates/${id}/`, body),
-  setCastExpenseTemplateActive: (id, isActive) => request('PATCH', `/cast-expense-templates/${id}/`, { is_active: isActive }),
+  setCastExpenseTemplateActive: (id, isActive, expectedUpdatedAt) => request('PATCH', `/cast-expense-templates/${id}/`, { is_active: isActive, expected_updated_at: expectedUpdatedAt }),
+  restoreCastExpenseTemplate: (id, body) => request('POST', `/cast-expense-templates/${id}/restore/`, body),
   getCastExpenseTemplateHistories: (castId) => listRequest('GET', `/cast-expense-template-histories/?cast=${castId}&limit=200`),
   getCastExpenseTemplateHistoriesByTemplate: (templateId) => listRequest('GET', `/cast-expense-template-histories/?template=${templateId}&limit=200`),
 
