@@ -1063,7 +1063,15 @@ function formatMonthDay(dateStr) {
                   <div class="fw-bold mb-3">当日分だけの精算目安</div>
                   <div class="d-flex justify-content-between gap-2"><span>対象日の報酬</span><strong>{{ formatYen(checkoutCarryover.compensation) }}</strong></div>
                   <div class="d-flex justify-content-between gap-2 mt-2"><span>お客様から受け取った現金</span><strong>{{ formatYen(checkoutData?.cash_sales_total ?? 0) }}</strong></div>
-                  <div class="d-flex justify-content-between gap-2 mt-2 border-top pt-2"><span>店へ残す目安</span><strong>{{ formatYen(Math.max(0, Number(checkoutData?.cash_sales_total ?? 0) - checkoutCarryover.compensation)) }}</strong></div>
+                  <div class="d-flex justify-content-between gap-2 mt-2 border-top pt-2">
+                    <span>店へ残す目安</span>
+                    <div class="text-end">
+                      <strong>{{ formatYen(Math.max(0, Number(checkoutData?.cash_sales_total ?? 0) - checkoutCarryover.compensation)) }}</strong>
+                      <div v-if="checkoutCarryover.compensation > Number(checkoutData?.cash_sales_total ?? 0)" class="text-danger fw-bold">
+                        現金不足 {{ formatYen(checkoutCarryover.compensation - Number(checkoutData?.cash_sales_total ?? 0)) }}
+                      </div>
+                    </div>
+                  </div>
                   <div v-if="checkoutCarryover.compensation > Number(checkoutData?.cash_sales_total ?? 0)" class="small mt-2">当日分の報酬は、現金預りより {{ formatYen(checkoutCarryover.compensation - Number(checkoutData?.cash_sales_total ?? 0)) }} 多い計算です。受け取り方は店舗へ確認してください。</div>
                   <p class="small text-muted mt-3 mb-0">前回の過不足は含みません。実際に受け取る額・店へ残す額は、これまでどおりLINEで確認してください。退勤チェックは任意で、送信しても金額は確定しません。日給確定前は最新の設定・売上から計算します。</p>
                   <div class="border-top pt-2 mt-3 small">経理が確認した未受取額：<strong>{{ checkoutData?.confirmed_unpaid ? formatYen(checkoutData.confirmed_unpaid.amount) : '未確認' }}</strong><span v-if="checkoutData?.confirmed_unpaid">（{{ checkoutData.confirmed_unpaid.date }}時点）</span><div class="text-muted">この額は当日分へ自動で加算しません。</div></div>

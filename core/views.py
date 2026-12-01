@@ -1377,6 +1377,7 @@ class OrderViewSet(viewsets.ModelViewSet):
 # ──────────────────────────────────────
 
 def _serialize_cast_today_order(order, cast, business_date, *, is_unconfirmed):
+    is_unconfirmed = is_unconfirmed and order.status != Order.Status.DONE
     option_rows = [
         {"id": option.id, "name": option.name, "price": option.price}
         for option in order.options.all()
@@ -1411,6 +1412,7 @@ def _serialize_cast_today_order(order, cast, business_date, *, is_unconfirmed):
         "course_name": order.course_name,
         "course_price": order.course_price,
         "option_ids": [row["id"] for row in option_rows],
+        "options_payment_locked": _cast_options_payment_locked(order),
         "updated_at": order.updated_at,
         "options": option_rows,
         "options_price": order.options_price,
@@ -1422,6 +1424,14 @@ def _serialize_cast_today_order(order, cast, business_date, *, is_unconfirmed):
         "memo": order.memo,
         "is_unconfirmed": is_unconfirmed,
     }
+
+
+def _cast_options_payment_locked(order):
+    return (
+        order.payment_method == Order.PaymentMethod.CARD
+        and order.card_include_options
+        and order.card_payment_confirmed_at is not None
+    )
 
 
 def _get_cast_owned_order(request, pk):
@@ -1508,10 +1518,13 @@ class CastTodayView(APIView):
             d = business_date_for_datetime(timezone.now(), cast.store.timezone)
 
         range_start, range_end = business_day_range(d, cast.store.timezone)
+        excluded_statuses = [Order.Status.CANCELLED]
+        if request.query_params.get("include_completed") != "1":
+            excluded_statuses.append(Order.Status.DONE)
         orders = (
             Order.objects
-            .filter(cast=cast, start__gte=range_start, start__lt=range_end)
-            .exclude(status__in=[Order.Status.DONE, Order.Status.CANCELLED])
+            .filter(store=cast.store, cast=cast, start__gte=range_start, start__lt=range_end)
+            .exclude(status__in=excluded_statuses)
             .select_related("room", "customer", "course")
             .prefetch_related("options")
             .order_by("start")
@@ -2412,20 +2425,6 @@ class CastOrderOptionsView(APIView):
         cast, order, error_response = _get_cast_owned_order(request, pk)
         if error_response is not None:
             return error_response
-        if order.status in (Order.Status.DONE, Order.Status.CANCELLED):
-            return Response(
-                {"detail": "完了またはキャンセル済みの予約は変更できません"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if (
-            order.payment_method == Order.PaymentMethod.CARD
-            and order.card_include_options
-            and order.card_payment_confirmed_at is not None
-        ):
-            return Response(
-                {"detail": "カード決済確認済みのため、店舗へオプション変更を依頼してください"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         option_ids = request.data.get("option_ids")
         if not isinstance(option_ids, list) or any(
@@ -2446,22 +2445,26 @@ class CastOrderOptionsView(APIView):
 
         with transaction.atomic():
             order = _lock_cast_order_for_mutation(order, cast)
-            if order.status in (Order.Status.DONE, Order.Status.CANCELLED):
-                return Response(
-                    {"detail": "完了またはキャンセル済みの予約は変更できません"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if (
-                order.payment_method == Order.PaymentMethod.CARD
-                and order.card_include_options
-                and order.card_payment_confirmed_at is not None
-            ):
+            if order.status == Order.Status.CANCELLED:
+                raise ValidationError("キャンセル済みの予約は変更できません")
+            if _cast_options_payment_locked(order):
                 return Response(
                     {"detail": "カード決済確認済みのため、店舗へオプション変更を依頼してください"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             require_current_order(order, request.data.get("expected_updated_at"), required=True)
             before = order_edit_snapshot(order)
+            completed = order.status == Order.Status.DONE
+            checkout = None
+            if completed:
+                day = business_date_for_datetime(order.start, cast.store.timezone)
+                checkout = CastDailyCheckout.objects.select_for_update().filter(
+                    store=cast.store, cast=cast, date=day, cash_handover_recorded=True,
+                ).first()
+                if checkout:
+                    previous = _cast_option_correction_totals(cast, day, checkout)
+                    if checkout.total_sales != previous["total_sales"]:
+                        raise ValidationError("退勤提出と現在の売上が一致しません。店舗へ確認してください。")
             OrderOption.objects.filter(order=order).delete()
             for option in options:
                 OrderOption.objects.create(order=order, option=option)
@@ -2471,9 +2474,38 @@ class CastOrderOptionsView(APIView):
             recalculate_order_total(order)
 
             record_order_edit(order, before, request.user, "cast")
+            if completed:
+                after = order_edit_snapshot(order)
+                if after != before:
+                    if checkout:
+                        current = _cast_option_correction_totals(cast, day, checkout)
+                        for field in previous:
+                            value = getattr(checkout, field) + current[field] - previous[field]
+                            if field != "net_sales_after_payment_fee" and value < 0:
+                                raise ValidationError("退勤提出の売上と予約が一致しません。店舗へ確認してください。")
+                            setattr(checkout, field, value)
+                        if checkout.status != CastDailyCheckout.Status.RETURNED:
+                            checkout.status = CastDailyCheckout.Status.SUBMITTED
+                        checkout.reviewed_at = None
+                        checkout.reviewed_by = None
+                        checkout.save(update_fields=[*previous, "status", "reviewed_at", "reviewed_by", "updated_at"])
+                    OrderAccountingCorrection.objects.create(
+                        order=order, checkout=checkout, corrected_by=request.user,
+                        reason="セラピスト本人による終了後のオプション訂正", before=before, after=after,
+                    )
 
         order.refresh_from_db()
         return _cast_order_response(order, cast)
+
+
+def _cast_option_correction_totals(cast, day, checkout):
+    from .services.sales import payment_financial_summary
+
+    orders = get_done_orders_for_business_range(cast.store, day, day).filter(cast=cast)
+    return {
+        **_compute_cast_done_sales(cast, day, pay_version=checkout.pay_calculation_version),
+        **payment_financial_summary(cast.store, orders),
+    }
 
 
 @document_object_api_view
