@@ -16,6 +16,7 @@ from core.models import (
     DailySettlement,
     Option,
     Order,
+    OrderAccountingCorrection,
     Room,
     Store,
     UserProfile,
@@ -156,6 +157,35 @@ class CastOrderControlsTest(TestCase):
         self.order.refresh_from_db()
         self.assertEqual(list(self.order.options.values_list("id", flat=True)), [self.option_a.id])
         self.assertEqual(self.order.total_price, 21000)
+
+    def test_past_completed_options_are_editable_only_by_owner_before_close(self):
+        self.order.start -= timedelta(days=1)
+        self.order.end -= timedelta(days=1)
+        self.order.status = Order.Status.DONE
+        self.order.save()
+        day = business_date_for_datetime(self.order.start, self.store.timezone)
+        today_url = f"/api/cast/today/?date={day}"
+        history_url = f"{today_url}&include_completed=1"
+        update_url = f"/api/cast/orders/{self.order.pk}/options/"
+        body = {"option_ids": [self.option_b.pk], "expected_updated_at": self.order.updated_at.isoformat()}
+
+        self.assertEqual(self.cast_client.get(today_url).data["orders"], [])
+        self.assertEqual(self.other_cast_client.get(history_url).data["orders"], [])
+        history = self.cast_client.get(history_url)
+        self.assertEqual(history.data["orders"][0]["status"], Order.Status.DONE)
+        self.assertEqual(history.data["unconfirmed_count"], 0)
+        self.assertEqual(self.other_cast_client.post(update_url, body, format="json").status_code, 403)
+
+        edited = self.cast_client.post(update_url, body, format="json")
+        self.assertEqual(edited.status_code, 200, edited.data)
+        self.assertEqual(edited.data["total_price"], 19000)
+        self.assertEqual(edited.data["status"], Order.Status.DONE)
+        self.assertEqual(OrderAccountingCorrection.objects.get(order=self.order).after["option_ids"], [self.option_b.pk])
+
+        DailySettlement.objects.create(store=self.store, date=day, status=DailySettlement.Status.LOCKED)
+        body = {"option_ids": [], "expected_updated_at": edited.data["updated_at"]}
+        self.assertEqual(self.cast_client.post(update_url, body, format="json").status_code, 400)
+        self.assertEqual(list(self.order.options.values_list("pk", flat=True)), [self.option_b.pk])
 
     def test_cast_ack_start_and_complete_reflects_sales_and_salary(self):
         ack_response = self.cast_client.post(f"/api/cast/orders/{self.order.id}/ack/")

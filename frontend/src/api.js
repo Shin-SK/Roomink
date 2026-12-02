@@ -428,10 +428,12 @@ export const api = {
   getGuestReservation: (token) => request('GET', `/public/reservations/${encodeURIComponent(token)}/`),
 
   // Cast
-  getCastToday: (date = '') => request(
-    'GET',
-    date ? `/cast/today/?date=${date}` : '/cast/today/',
-  ),
+  getCastToday: (date = '', { includeCompleted = false } = {}) => {
+    const params = new URLSearchParams()
+    if (date) params.set('date', date)
+    if (includeCompleted) params.set('include_completed', '1')
+    return request('GET', params.size ? `/cast/today/?${params}` : '/cast/today/')
+  },
   getCastCustomers: (query = '') => request(
     'GET',
     `/cast/customers/${query ? `?q=${encodeURIComponent(query)}` : ''}`,

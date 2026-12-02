@@ -30,10 +30,11 @@ function canCompletePastOrder(order) {
 }
 
 async function loadOrders(date = '') {
+  optionEditorId.value = null
   loading.value = true
   error.value = ''
   try {
-    const data = await api.getCastToday(date)
+    const data = await api.getCastToday(date, { includeCompleted: true })
     currentBusinessDate.value = data.current_business_date
     isLocked.value = data.is_locked
     selectedDate.value = data.date
@@ -120,7 +121,7 @@ async function saveOptions(order) {
 async function checkLatestOptions(order) {
   processingOrderId.value = order.id
   try {
-    const data = await api.getCastToday(selectedDate.value)
+    const data = await api.getCastToday(selectedDate.value, { includeCompleted: true })
     latestOptionOrder.value = data.orders.find(item => item.id === order.id) || null
     if (!latestOptionOrder.value) actionErrors.value[order.id] = '予約は終了または変更されています。一覧を再読み込みしてください。'
   } catch (e) {
@@ -158,10 +159,7 @@ async function completeService(order) {
   processingOrderId.value = order.id
   actionErrors.value[order.id] = ''
   try {
-    await api.completeCastOrder(order.id)
-    orders.value = orders.value.filter(item => item.id !== order.id)
-    totalOrders.value = orders.value.length
-    unconfirmedCount.value = orders.value.filter(item => item.is_unconfirmed).length
+    replaceOrder(await api.completeCastOrder(order.id))
   } catch (e) {
     actionErrors.value[order.id] = e.message
   } finally {
@@ -176,6 +174,7 @@ function statusLabel(order) {
     CONFIRMED: '接客前',
     IN_PROGRESS: '接客中',
     PENDING_FINALIZE: '終了待ち',
+    DONE: '接客完了',
   }[order.status] || order.status
 }
 
@@ -257,12 +256,12 @@ onMounted(() => {
       <div class="card mb-3">
         <div class="card-body p-3">
           <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
-            <button class="btn btn-outline-secondary" type="button" aria-label="前日" @click="moveDate(-1)"><i class="ti ti-chevron-left"></i></button>
+            <button class="btn btn-outline-secondary" type="button" aria-label="前日" :disabled="processingOrderId !== null" @click="moveDate(-1)"><i class="ti ti-chevron-left"></i></button>
             <strong>{{ selectedDateLabel() }}</strong>
-            <button class="btn btn-outline-secondary" type="button" aria-label="翌日" @click="moveDate(1)"><i class="ti ti-chevron-right"></i></button>
+            <button class="btn btn-outline-secondary" type="button" aria-label="翌日" :disabled="processingOrderId !== null" @click="moveDate(1)"><i class="ti ti-chevron-right"></i></button>
           </div>
-          <input v-model="selectedDate" type="date" class="form-control" aria-label="表示する予約日" @change="loadOrders(selectedDate)">
-          <button v-if="!isCurrentBusinessDate" class="btn btn-sm btn-link w-100 mt-1" type="button" @click="loadOrders(currentBusinessDate)">本日に戻る</button>
+          <input :value="selectedDate" type="date" class="form-control" aria-label="表示する予約日" :disabled="processingOrderId !== null" @change="loadOrders($event.target.value)">
+          <button v-if="!isCurrentBusinessDate" class="btn btn-sm btn-link w-100 mt-1" type="button" :disabled="processingOrderId !== null" @click="loadOrders(currentBusinessDate)">本日に戻る</button>
         </div>
       </div>
 
@@ -342,7 +341,7 @@ onMounted(() => {
           </div>
 
           <button
-            v-if="availableOptions.length && isCurrentBusinessDate"
+            v-if="availableOptions.length && !isLocked && !order.options_payment_locked && (isCurrentBusinessDate || order.status === 'DONE')"
             class="btn btn-sm btn-outline-secondary w-100 mb-2"
             :disabled="processingOrderId === order.id"
             @click="openOptionEditor(order)"
@@ -378,14 +377,17 @@ onMounted(() => {
             {{ actionErrors[order.id] }}
           </div>
 
+          <div v-if="order.status === 'DONE' && (isLocked || order.options_payment_locked)" class="small text-muted">
+            変更が必要な場合は店舗へ確認してください。
+          </div>
           <button
-            v-if="canCompletePastOrder(order)"
+            v-else-if="canCompletePastOrder(order)"
             class="btn btn-success w-100 fw-bold"
             :disabled="processingOrderId === order.id"
             @click="completeService(order)"
           ><i class="ti ti-check"></i> 接客終了・売上へ反映</button>
           <button
-            v-else-if="!isCurrentBusinessDate || isLocked"
+            v-else-if="order.status !== 'DONE' && (!isCurrentBusinessDate || isLocked)"
             class="btn btn-light w-100 ca-order__done"
             disabled
           >

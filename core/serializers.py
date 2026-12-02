@@ -2378,6 +2378,7 @@ class CastTodayOrderSerializer(serializers.Serializer):
     course_name = serializers.CharField()
     course_price = serializers.IntegerField()
     option_ids = serializers.ListField(child=serializers.IntegerField())
+    options_payment_locked = serializers.BooleanField()
     options = serializers.ListField(child=serializers.DictField())
     options_price = serializers.IntegerField()
     nomination_fee_name = serializers.CharField(allow_blank=True)
