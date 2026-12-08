@@ -5256,6 +5256,11 @@ class CastShiftRequestViewSet(viewsets.ModelViewSet):
         serializer.save(cast=cast, store=cast.store)
 
     @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        Store.objects.select_for_update().get(pk=request.user.cast_profile.store_id)
+        return super().create(request, *args, **kwargs)
+
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         Store.objects.select_for_update().get(pk=request.user.cast_profile.store_id)
         return super().update(request, *args, **kwargs)
@@ -5306,29 +5311,53 @@ class CastShiftRequestViewSet(viewsets.ModelViewSet):
             ]
 
         created = []
+        updated = []
+        context = self.get_serializer_context()
         with transaction.atomic():
+            Store.objects.select_for_update().get(pk=cast.store_id)
+            pending_by_date = {}
+            if data["replace_pending"]:
+                pending = ShiftRequest.objects.filter(
+                    store_id=cast.store_id,
+                    cast=cast,
+                    date__in=[item["date"] for item in request_items],
+                    status=ShiftRequest.Status.REQUESTED,
+                )
+                for existing in pending:
+                    if existing.date in pending_by_date:
+                        raise ValidationError({existing.date.isoformat(): (
+                            "同じ日に申請中のシフトが複数あります。申請一覧から対象を編集してください。"
+                        )})
+                    pending_by_date[existing.date] = existing
+
             for request_data in request_items:
+                request_date = request_data["date"]
+                existing = pending_by_date.pop(request_date, None)
                 serializer = CastShiftRequestSerializer(
+                    instance=existing,
                     data=request_data,
-                    context=self.get_serializer_context(),
+                    context={
+                        **context,
+                        "remaining_shift_request_replacements": [obj.pk for obj in pending_by_date.values()],
+                    },
                 )
                 try:
                     serializer.is_valid(raise_exception=True)
                 except ValidationError as exc:
-                    raise ValidationError({request_data["date"].isoformat(): exc.detail}) from exc
-                created.append(serializer.save(cast=cast, store=cast.store))
+                    raise ValidationError({request_date.isoformat(): exc.detail}) from exc
+                if existing is None:
+                    created.append(serializer.save(cast=cast, store=cast.store))
+                else:
+                    updated.append(serializer.save())
 
-        return Response(
-            {
-                "created_count": len(created),
-                "created": CastShiftRequestSerializer(
-                    created,
-                    many=True,
-                    context=self.get_serializer_context(),
-                ).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        response_data = {
+            "created_count": len(created),
+            "created": CastShiftRequestSerializer(created, many=True, context=context).data,
+        }
+        if data["replace_pending"]:
+            response_data["updated_count"] = len(updated)
+            response_data["updated"] = CastShiftRequestSerializer(updated, many=True, context=context).data
+        return Response(response_data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"])
     @transaction.atomic
