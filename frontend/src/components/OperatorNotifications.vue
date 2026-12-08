@@ -16,6 +16,7 @@ const expandedAnnouncementId = ref(null)
 const toastNotification = ref(null)
 const root = ref(null)
 let pollTimer = null
+let announcementTimer = null
 const popupQueue = ref([])
 const dismissedIds = new Set()
 const visibleNotifications = computed(() => notifications.value)
@@ -150,18 +151,29 @@ function onDocumentClick(event) {
   if (open.value && root.value && !root.value.contains(event.target)) open.value = false
 }
 
+function refreshNotificationsWhenVisible() {
+  if (document.hidden) return
+  loadNotifications()
+}
+
+function refreshAnnouncementsWhenVisible() {
+  if (document.hidden) return
+  loadAnnouncements()
+}
+
 onMounted(async () => {
   document.addEventListener('click', onDocumentClick)
+  document.addEventListener('visibilitychange', refreshNotificationsWhenVisible)
   await Promise.all([loadNotifications(), loadAnnouncements()])
-  pollTimer = setInterval(() => {
-    loadNotifications()
-    loadAnnouncements()
-  }, 10000)
+  pollTimer = setInterval(refreshNotificationsWhenVisible, 30_000)
+  announcementTimer = setInterval(refreshAnnouncementsWhenVisible, 300_000)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('visibilitychange', refreshNotificationsWhenVisible)
   if (pollTimer) clearInterval(pollTimer)
+  if (announcementTimer) clearInterval(announcementTimer)
 })
 </script>
 

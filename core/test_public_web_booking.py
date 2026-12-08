@@ -502,7 +502,9 @@ class PublicWebBookingTest(TestCase):
             )
 
         self.assertEqual(response.status_code, 201, response.data)
-        client_class.assert_called_once_with("AC_TEST", "AUTH_TEST")
+        client_class.assert_called_once()
+        self.assertEqual(client_class.call_args.args, ("AC_TEST", "AUTH_TEST"))
+        self.assertEqual(client_class.call_args.kwargs["http_client"].timeout, 10)
         client_class.return_value.messages.create.assert_called_once_with(
             body=(
                 "【Roomink】Web予約の認証コードは 123456 です。\n"

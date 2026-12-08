@@ -75,12 +75,24 @@ def apply_session_expiry(request, user):
 
 
 def axes_client_ip_address(request):
-    """Resolve the stable client address from Heroku's forwarding chain.
+    """Resolve the stable client address from Cloudflare / Heroku forwarding headers.
 
-    Heroku appends the address it observed to the right of any caller-supplied
-    X-Forwarded-For values. Dynos are only reachable through the router, so the
-    validated right-most entry is the value suitable for login lockout keys.
+    When Cloudflare Origin Lock is enabled, every request is verified to have
+    passed through Cloudflare, so ``CF-Connecting-IP`` carries the real client
+    address rather than Cloudflare's egress IP appended by Heroku's router.
+    Otherwise fall back to Heroku's right-most ``X-Forwarded-For`` entry and
+    ``REMOTE_ADDR``.
     """
+    from django.conf import settings
+
+    if getattr(settings, "CLOUDFLARE_ORIGIN_LOCK_ENABLED", False):
+        cf_ip = (request.META.get("HTTP_CF_CONNECTING_IP") or "").strip()
+        if cf_ip:
+            try:
+                return str(ip_address(cf_ip))
+            except ValueError:
+                pass
+
     forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
     candidate = forwarded_for.rsplit(",", 1)[-1].strip() if forwarded_for else ""
     try:

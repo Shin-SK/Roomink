@@ -154,3 +154,35 @@ jobs:
         env:
           VITE_API_BASE_URL: https://api-staging.roomink.net
         run: npm run build:staging
+
+  roomink-work:
+    name: Roomink Work checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: roomink-work
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: roomink-work/package-lock.json
+
+      - name: Install Roomink Work dependencies
+        run: npm ci
+
+      - name: Typecheck Roomink Work
+        run: npm run typecheck
+
+      - name: Lint Roomink Work
+        run: npm run lint
+
+      - name: Run Roomink Work unit tests
+        run: |
+          npm run test:local-calls
+          npm run test:call-list

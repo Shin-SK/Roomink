@@ -4,8 +4,28 @@ import sentry_sdk
 from sentry_sdk.integrations.django import DjangoIntegration
 
 
+_SENSITIVE_HEADER_NAMES = {
+    "authorization",
+    "cookie",
+    "set-cookie",
+    "x-csrftoken",
+    "x-roomink-origin-secret",
+    "x-cti-token",
+    "x-line-signature",
+    "x-twilio-signature",
+}
+_SENSITIVE_HEADER_SUBSTRINGS = ("secret", "token", "signature", "api-key", "apikey")
+
+
+def _is_sensitive_header(name: str) -> bool:
+    lower = name.lower()
+    if lower in _SENSITIVE_HEADER_NAMES:
+        return True
+    return any(part in lower for part in _SENSITIVE_HEADER_SUBSTRINGS)
+
+
 def _scrub_event(event, hint):
-    """認証情報や入力本文を監視サービスへ送らない。"""
+    """認証情報や入力本文・秘密ヘッダーを監視サービスへ送らない。"""
     request = event.get("request")
     if isinstance(request, dict):
         request.pop("data", None)
@@ -13,7 +33,7 @@ def _scrub_event(event, hint):
         headers = request.get("headers")
         if isinstance(headers, dict):
             for key in list(headers):
-                if key.lower() in {"authorization", "cookie", "x-csrftoken"}:
+                if _is_sensitive_header(str(key)):
                     headers.pop(key, None)
     return event
 

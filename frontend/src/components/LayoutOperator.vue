@@ -30,7 +30,9 @@ onMounted(async () => {
   } catch { /* ignore unavailable storage */ }
   try { currentUser.value = await api.me() } catch { /* ignore */ }
   await loadPendingShiftRequests()
-  shiftReqTimer = setInterval(loadPendingShiftRequests, 60000)
+  shiftReqTimer = setInterval(() => {
+    if (!document.hidden) loadPendingShiftRequests()
+  }, 60000)
 })
 
 const isManager = computed(() => {
