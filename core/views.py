@@ -225,6 +225,10 @@ def _require_daily_settlement_open(store, business_date):
 class _LoginIPThrottle(SimpleRateThrottle):
     """未認証ログインをIP単位で制限する。"""
 
+    def get_ident(self, request):
+        from .security import axes_client_ip_address
+        return axes_client_ip_address(request) or super().get_ident(request)
+
     def get_cache_key(self, request, view):
         return self.cache_format % {
             "scope": self.scope,
@@ -398,7 +402,22 @@ def auth_profile_update(request):
         user.first_name = request.data["display_name"]
         user.save(update_fields=["first_name"])
     if "avatar_url" in request.data:
-        profile.avatar_url = request.data["avatar_url"]
+        raw_avatar = str(request.data["avatar_url"] or "").strip()
+        if raw_avatar:
+            from django.core.validators import URLValidator
+            if len(raw_avatar) > 200:
+                return Response(
+                    {"avatar_url": ["画像URLは200文字以内で指定してください。"]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                URLValidator(schemes=["http", "https"])(raw_avatar)
+            except DjangoValidationError:
+                return Response(
+                    {"avatar_url": ["有効なURL（http/https）を指定してください。"]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        profile.avatar_url = raw_avatar
         profile.save(update_fields=["avatar_url"])
     store = access.store if access else profile.store
     return Response({
@@ -882,15 +901,16 @@ class OrderViewSet(viewsets.ModelViewSet):
             order.status = Order.Status.CONFIRMED
             order.updated_by = request.user
             order.save(update_fields=["status", "updated_by", "updated_at"])
-            notify_order_confirmed(order, created_by=request.user)
             web_card_waiting = (
                 order.payment_method == Order.PaymentMethod.CARD
                 and OperatorNotification.objects.filter(
                     order=order, kind=OperatorNotification.Kind.PUBLIC_BOOKING,
                 ).exists()
             )
-            if not web_card_waiting:
-                notify_cast_order(order, created_by=request.user)
+        # 外部通知（SMS/LINE）は Store/Order 行ロック解放後に実行する。
+        notify_order_confirmed(order, created_by=request.user)
+        if not web_card_waiting:
+            notify_cast_order(order, created_by=request.user)
         return Response(OrderSerializer(order).data)
 
     @action(detail=True, methods=["post"], url_path="retry-booking-sms")
@@ -8020,8 +8040,9 @@ class CustomerExportView(APIView):
             "ID", "名前", "電話番号", "メールアドレス", "利用履歴", "フラグ",
             "出禁種別", "顧客メモ", "運営メモ",
         ])
+        from .utils.csv_safe import sanitize_csv_row
         for c in Customer.objects.filter(store=store).order_by("id"):
-            writer.writerow([
+            writer.writerow(sanitize_csv_row([
                 c.id,
                 c.display_name,
                 c.phone,
@@ -8031,7 +8052,7 @@ class CustomerExportView(APIView):
                 c.get_ban_type_display(),
                 c.memo,
                 c.staff_memo,
-            ])
+            ]))
 
         from django.http import HttpResponse
         resp = HttpResponse(output.getvalue(), content_type="text/csv; charset=utf-8")

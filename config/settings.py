@@ -241,6 +241,8 @@ if DATABASE_URL:
             "PASSWORD": url.password or "",
             "HOST": url.hostname or "localhost",
             "PORT": url.port or 5432,
+            "CONN_MAX_AGE": int(os.getenv("DJANGO_CONN_MAX_AGE", "60")),
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 elif os.getenv("USE_POSTGRES", "0") == "1":
@@ -282,6 +284,24 @@ STORAGES = {
     },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- Cache (shared across Gunicorn workers in production/staging) ---
+# Production/staging use DatabaseCache (table created by Procfile release command)
+# so DRF throttles stay consistent across workers without requiring paid Redis.
+if IS_PRODUCTION and os.getenv("DJANGO_USE_LOCMEM_CACHE", "0") != "1":
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "roomink_cache",
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "roomink-local-cache",
+        }
+    }
 
 # --- Transactional email (Web予約の店舗通知など) ---
 # 本番は環境変数でSMTPを設定する。未設定環境では外部送信しない。

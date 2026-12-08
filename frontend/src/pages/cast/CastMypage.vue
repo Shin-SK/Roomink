@@ -178,7 +178,9 @@ onMounted(async () => {
     } catch (_) { /* 取得失敗は致命的でない */ }
     // 退勤状況取得
     await loadCheckout()
-    checkoutRefreshTimer = window.setInterval(loadCheckout, 30000)
+    checkoutRefreshTimer = window.setInterval(() => {
+      if (!document.hidden) loadCheckout()
+    }, 30000)
     // 出勤確認状況取得
     await loadShiftConfirm()
     // 前日から予約内容を確認できるよう、次回出勤日の予約も表示する。

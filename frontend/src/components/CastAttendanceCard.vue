@@ -28,8 +28,9 @@ async function punch(shift, action) {
     await load()
   } catch (e) { error.value = e.message } finally { saving.value = false }
 }
-onMounted(() => { load(); timer = window.setInterval(() => { if (!saving.value) load() }, 30000) })
-onUnmounted(() => window.clearInterval(timer))
+function refreshWhenVisible() { if (!document.hidden && !saving.value) load() }
+onMounted(() => { load(); document.addEventListener('visibilitychange', refreshWhenVisible); timer = window.setInterval(refreshWhenVisible, 30000) })
+onUnmounted(() => { document.removeEventListener('visibilitychange', refreshWhenVisible); window.clearInterval(timer) })
 </script>
 
 <template>

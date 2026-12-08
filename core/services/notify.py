@@ -105,6 +105,18 @@ def send_sms(
             **meta,
         )
 
+    if settings.SMS_DUMMY_MODE:
+        logger.info("SMS development dummy → %s", _mask_phone(to_phone))
+        return SmsLog.objects.create(
+            to_phone=to_phone, body=persisted_body,
+            status=SmsLog.Status.DUMMY,
+            provider=SmsLog.Provider.NONE,
+            error_message="DEVELOPMENT_DUMMY",
+            encoding=encoding,
+            segment_count=segment_count,
+            **meta,
+        )
+
     if TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM_PHONE:
         return _send_twilio(
             to_phone, body, persisted_body, meta,
@@ -112,19 +124,12 @@ def send_sms(
             segment_count=segment_count,
         )
 
-    if settings.SMS_DUMMY_MODE:
-        logger.info("SMS development dummy → %s", _mask_phone(to_phone))
-        send_status = SmsLog.Status.DUMMY
-        error_message = "DEVELOPMENT_DUMMY"
-    else:
-        logger.warning("SMS not sent (configuration missing) → %s", _mask_phone(to_phone))
-        send_status = SmsLog.Status.CONFIG_MISSING
-        error_message = "SMS_CONFIG_MISSING"
+    logger.warning("SMS not sent (configuration missing) → %s", _mask_phone(to_phone))
     return SmsLog.objects.create(
         to_phone=to_phone, body=persisted_body,
-        status=send_status,
+        status=SmsLog.Status.CONFIG_MISSING,
         provider=SmsLog.Provider.NONE,
-        error_message=error_message,
+        error_message="SMS_CONFIG_MISSING",
         encoding=encoding,
         segment_count=segment_count,
         **meta,
@@ -154,12 +159,18 @@ def _send_twilio(
 ) -> SmsLog:
     """Twilio API で SMS を送信。TWILIO_FROM_PHONE は取得済みの SMS 送信可能な Twilio 番号。"""
     try:
+        from twilio.http.http_client import TwilioHttpClient
         from twilio.rest import Client
-        client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
+        e164_phone = _format_to_e164(to_phone)
+        client = Client(
+            TWILIO_ACCOUNT_SID,
+            TWILIO_AUTH_TOKEN,
+            http_client=TwilioHttpClient(timeout=10),
+        )
         create_kwargs = {
             "body": body,
             "from_": TWILIO_FROM_PHONE,
-            "to": _format_to_e164(to_phone),
+            "to": e164_phone,
         }
         if settings.TWILIO_WEBHOOK_PUBLIC_BASE_URL:
             create_kwargs["status_callback"] = (
@@ -193,8 +204,9 @@ def _send_twilio(
             **meta,
         )
     except Exception as e:
-        safe_error = str(e).replace(str(to_phone), _mask_phone(to_phone))
-        logger.error("SMS send failed → %s : %s", _mask_phone(to_phone), safe_error)
+        masked = _mask_phone(to_phone)
+        safe_error = str(e).replace(_format_to_e164(to_phone), masked).replace(str(to_phone), masked)
+        logger.error("SMS send failed → %s : %s", masked, safe_error)
         return SmsLog.objects.create(
             to_phone=to_phone, body=persisted_body,
             status=SmsLog.Status.FAILED,

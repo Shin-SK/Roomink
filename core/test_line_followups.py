@@ -53,6 +53,7 @@ class LineFollowupTest(TestCase):
         names = ["フラッグシップ", "店" * 100, "🌸" * 100]
         names.extend("店" * size for size in range(20, 41))
         with (
+            override_settings(SMS_DUMMY_MODE=False),
             patch("core.services.notify.TWILIO_ACCOUNT_SID", "test-account"),
             patch("core.services.notify.TWILIO_AUTH_TOKEN", "test-token"),
             patch("core.services.notify.TWILIO_FROM_PHONE", "+15005550006"),

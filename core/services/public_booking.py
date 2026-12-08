@@ -378,31 +378,31 @@ def request_public_booking_verification(data):
             code_hash=make_password(code),
             expires_at=now + VERIFICATION_LIFETIME,
         )
-        sms_log = send_sms(
-            to_phone=phone,
-            body=(
-                f"【Roomink】Web予約の認証コードは {code} です。\n"
-                "10分以内に予約画面へ入力してください。"
-            ),
-            template_type=SmsLog.TemplateType.OTHER,
-            log_body="【Roomink】Web予約認証コード: [認証コード]",
-        )
-        sms_log.store = locked_store
-        sms_log.save(update_fields=["store"])
-        challenge.sms_log = sms_log
-        challenge.save(update_fields=["sms_log"])
 
-        if sms_log.status not in (SmsLog.Status.SENT, SmsLog.Status.DUMMY):
-            challenge.delete()
-            # SmsLog は障害調査・課金確認のため残し、予約用 challenge だけを破棄する。
-            # 例外は transaction を抜けてから返し、送信失敗ログをロールバックしない。
-            sms_unavailable = True
-        else:
-            result = {
-                "verification_id": str(challenge.id),
-                "masked_phone": f"***{phone[-4:]}",
-                "expires_in_seconds": int(VERIFICATION_LIFETIME.total_seconds()),
-            }
+    # 外部SMS送信は Store 行ロックを解放してから実行する。
+    sms_log = send_sms(
+        to_phone=phone,
+        body=(
+            f"【Roomink】Web予約の認証コードは {code} です。\n"
+            "10分以内に予約画面へ入力してください。"
+        ),
+        template_type=SmsLog.TemplateType.OTHER,
+        log_body="【Roomink】Web予約認証コード: [認証コード]",
+    )
+    sms_log.store = store
+    sms_log.save(update_fields=["store"])
+
+    if sms_log.status not in (SmsLog.Status.SENT, SmsLog.Status.DUMMY):
+        PublicBookingVerification.objects.filter(pk=challenge.pk).delete()
+        # SmsLog は障害調査・課金確認のため残し、予約用 challenge だけを破棄する。
+        sms_unavailable = True
+    else:
+        PublicBookingVerification.objects.filter(pk=challenge.pk).update(sms_log=sms_log)
+        result = {
+            "verification_id": str(challenge.id),
+            "masked_phone": f"***{phone[-4:]}",
+            "expires_in_seconds": int(VERIFICATION_LIFETIME.total_seconds()),
+        }
 
     if sms_unavailable:
         raise PublicBookingError(
