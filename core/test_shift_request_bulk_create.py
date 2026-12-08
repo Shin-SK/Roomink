@@ -87,6 +87,41 @@ class ShiftRequestBulkCreateTest(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(ShiftRequest.objects.count(), 0)
 
+    def test_resubmission_updates_the_existing_pending_request_in_place(self):
+        url = "/api/cast/shift-requests/bulk-create/"
+        dates = [self.start_date.isoformat()]
+        initial = self.client.post(url, self.payload(dates=dates), format="json")
+        self.assertEqual(initial.status_code, 201, initial.data)
+        request_id = initial.data["created"][0]["id"]
+
+        changed = self.client.post(
+            url, self.payload(dates=dates, replace_pending=True, start_time="20:00"), format="json"
+        )
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data["updated_count"], 1)
+        self.assertEqual(changed.data["updated"][0]["id"], request_id)
+        self.assertEqual(ShiftRequest.objects.get(pk=request_id).start_time, time(20))
+        self.assertEqual(ShiftRequest.objects.filter(cast=self.cast).count(), 1)
+
+    def test_invalid_resubmission_rolls_back_updates_and_new_requests(self):
+        url = "/api/cast/shift-requests/bulk-create/"
+        dates = self.payload()["dates"]
+        initial = self.client.post(url, self.payload(dates=dates[:1]), format="json")
+        self.assertEqual(initial.status_code, 201, initial.data)
+        request_id = initial.data["created"][0]["id"]
+        response = self.client.post(url, {
+            "replace_pending": True,
+            "items": [
+                {"date": dates[0], "start_time": "20:00", "end_time": "22:00"},
+                {"date": dates[1], "start_time": "20:00", "end_time": "22:00"},
+                {"date": dates[2], "start_time": "22:00", "end_time": "20:00"},
+            ],
+        }, format="json")
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(ShiftRequest.objects.get(pk=request_id).start_time, time(18))
+        self.assertEqual(ShiftRequest.objects.filter(cast=self.cast).count(), 1)
+
     def test_conflict_on_one_date_rolls_back_all_dates(self):
         conflict_date = self.start_date + timedelta(days=2)
         ShiftRequest.objects.create(

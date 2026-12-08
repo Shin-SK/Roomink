@@ -182,6 +182,7 @@ async function onSave() {
     const body = {
       items,
       memo: form.value.memo,
+      replace_pending: true,
     }
     await api.createCastShiftRequestsBulk(body)
     showForm.value = false

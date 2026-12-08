@@ -1350,6 +1350,10 @@ class CastShiftRequestSerializer(serializers.ModelSerializer):
             )
             if self.instance:
                 qs = qs.exclude(pk=self.instance.pk)
+            # Later items will be validated against the already-saved final intervals.
+            replacements = self.context.get("remaining_shift_request_replacements")
+            if replacements:
+                qs = qs.exclude(pk__in=replacements)
             for existing in qs:
                 try:
                     existing_start, existing_end = build_business_interval(
@@ -1407,6 +1411,7 @@ class CastShiftRequestBulkItemSerializer(serializers.Serializer):
 
 
 class CastShiftRequestBulkCreateSerializer(serializers.Serializer):
+    replace_pending = serializers.BooleanField(default=False)
     dates = serializers.ListField(
         child=serializers.DateField(),
         allow_empty=False,
