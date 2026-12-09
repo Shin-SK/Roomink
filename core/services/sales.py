@@ -166,6 +166,7 @@ def get_sales_csv(store, date_from, date_to):
         "延長料金", "指名料", "割引額", "合計金額", "決済方法", "媒体名",
         "実利用者名", "カード請求額（加算含む）", "現金受領額",
     ])
+    from ..utils.csv_safe import sanitize_csv_row
     for o in orders:
         business_date = business_date_for_datetime(o.start, store.timezone)
         customer_label = ""
@@ -174,7 +175,7 @@ def get_sales_csv(store, date_from, date_to):
             c = o.customer
             customer_label = c.display_name or c.phone or str(c.pk)
             customer_phone = c.phone or ""
-        writer.writerow([
+        writer.writerow(sanitize_csv_row([
             o.pk,
             business_date.isoformat(),
             format_business_time(o.start, business_date, store.timezone),
@@ -195,7 +196,7 @@ def get_sales_csv(store, date_from, date_to):
             o.service_recipient_name,
             sum(sales + surcharge for method, sales, surcharge in payment_parts(o) if method == "CARD"),
             cash_received_total([o]),
-        ])
+        ]))
     return buf.getvalue()
 
 
@@ -576,34 +577,35 @@ def get_sales_dashboard_csv(store, date_from, date_to, cast_id=None, room_id=Non
     writer.writerow(["決済方法別（カードの率はお客様負担の上乗せ率です）"])
     writer.writerow(["現金払いのOPは現金へ分けて集計。併用した予約は両方の件数に含みます。"])
     writer.writerow(["決済方法", "売上", "件数", "カード決済加算", "お客様決済額", "店舗側手数料率(%)", "店舗側手数料見込み", "手数料差引後売上"])
+    from ..utils.csv_safe import sanitize_csv_row
     for r in data["by_payment_method"]:
-        writer.writerow([
+        writer.writerow(sanitize_csv_row([
             r["payment_method_label"], r["sales"], r["orders"],
             r.get("customer_payment_surcharge", 0), r.get("customer_payment_total", r["sales"]),
             r.get("fee_rate", 0), r.get("fee_estimate", 0), r.get("net_sales_after_fee", r["sales"]),
-        ])
+        ]))
     writer.writerow([])
 
     writer.writerow(["キャスト別"])
     writer.writerow(["キャスト名", "件数", "売上", "コース売上", "オプション売上", "コースバック率(%)", "OPバック率(%)", "給与見込み"])
     for r in data["by_cast"]:
-        writer.writerow([
+        writer.writerow(sanitize_csv_row([
             r["cast_name"], r["orders"], r["sales"], r["course_sales"], r["options_sales"],
             r["course_back_rate"], r["option_back_rate"], r["estimated_pay"],
-        ])
+        ]))
     writer.writerow([])
 
     writer.writerow(["部屋別"])
     writer.writerow(["部屋名", "件数", "売上"])
     for r in data["by_room"]:
-        writer.writerow([r["room_name"], r["orders"], r["sales"]])
+        writer.writerow(sanitize_csv_row([r["room_name"], r["orders"], r["sales"]]))
     writer.writerow([])
 
     writer.writerow(["エリア別"])
     writer.writerow(["会計完了時のエリア。記録のない過去分は未設定。再集計で過去のエリアは変更しません。"])
     writer.writerow(["エリア名", "件数", "売上", "コース売上", "オプション売上", "延長料金", "指名料", "割引額"])
     for r in data.get("by_area", []):
-        writer.writerow([r["area_name"], r["orders"], r["sales"], r["course_sales"], r["options_sales"], r["extension_sales"], r["nomination_fee_sales"], r["discount_amount"]])
+        writer.writerow(sanitize_csv_row([r["area_name"], r["orders"], r["sales"], r["course_sales"], r["options_sales"], r["extension_sales"], r["nomination_fee_sales"], r["discount_amount"]]))
     writer.writerow([])
 
     writer.writerow(["日別"])
