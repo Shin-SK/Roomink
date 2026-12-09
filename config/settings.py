@@ -16,6 +16,9 @@ if IS_PRODUCTION and not SECRET_KEY:
 if not SECRET_KEY:
     SECRET_KEY = "dev-secret-key"
 
+# アプリ層 DB 暗号化キー（Fernet キー、カンマ区切りで複数指定してローテーション可能）。
+ROOMINK_FIELD_ENCRYPTION_KEY = os.getenv("ROOMINK_FIELD_ENCRYPTION_KEY", "")
+
 DEBUG = False if IS_PRODUCTION else os.getenv("DJANGO_DEBUG", "1") == "1"
 
 # Cloudflare が付与する秘密ヘッダーを検証し、Heroku の既知URLへの

@@ -9,6 +9,8 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.utils import timezone
 
+from .fields import EncryptedTextField
+
 
 DAY_OFFSET_CHOICES = ((0, "当日"), (1, "翌日"))
 
@@ -106,8 +108,8 @@ class Store(models.Model):
         help_text="キャストがシフト申請で選択できる最も早い開始時刻",
     )
     line_add_friend_url = models.URLField(blank=True, default="")
-    line_channel_secret = models.TextField(blank=True, default="")
-    line_channel_access_token = models.TextField(blank=True, default="")
+    line_channel_secret = EncryptedTextField(blank=True, default="")
+    line_channel_access_token = EncryptedTextField(blank=True, default="")
     line_is_enabled = models.BooleanField(default=False)
     line_setup_completed_at = models.DateTimeField(null=True, blank=True)
     line_started_at = models.DateTimeField(null=True, blank=True)
@@ -193,7 +195,7 @@ class Store(models.Model):
         default="",
         help_text="受付アプリがTwilio SIPへ登録するときの店舗別ユーザー名",
     )
-    sip_password = models.TextField(
+    sip_password = EncryptedTextField(
         blank=True,
         default="",
         help_text="受付アプリ用SIPパスワード（API応答には含めない）",
@@ -1147,7 +1149,7 @@ class SipReceptionDevice(models.Model):
     )
     label = models.CharField(max_length=80)
     sip_username = models.CharField(max_length=64, unique=True)
-    provisioning_password = models.TextField(
+    provisioning_password = EncryptedTextField(
         blank=True,
         default="",
         help_text="Groundwire初期設定用。使い切り画面表示後に消去する。",
