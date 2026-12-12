@@ -187,9 +187,10 @@ class DeferredSettlementTests(TestCase):
         self.assertEqual(row['history'][0]['after']['unpaid_amount'], 0)
 
     def test_invalid_input_and_role_tenant_denials(self):
-        for value in [-1, True, '', 1.5, '100', 2147483648]:
+        for value in [-2147483649, True, '', 1.5, '100', 2147483648]:
             response = self.manager_client.post(self.url, self.payload(unpaid_amount=value), format='json')
             self.assertEqual(response.status_code, 400, (value, response.data))
+        self.assertEqual(self.manager_client.post(self.url, self.payload(collected_amount=-1), format='json').status_code, 400)
         for client in [APIClient(), self.cast_client]:
             self.assertEqual(client.post(self.url, self.payload(), format='json').status_code, 403)
             self.assertEqual(client.get(self.url, {'date': str(self.day)}).status_code, 403)
@@ -199,6 +200,16 @@ class DeferredSettlementTests(TestCase):
         client = APIClient(); client.force_authenticate(user)
         self.assertEqual(client.post(self.url, self.payload(), format='json').status_code, 404)
         self.assertEqual(client.get(self.url, {'date': str(self.day)}).data['rows'], [])
+
+    def test_negative_unpaid_amount_can_be_saved_without_a_memo(self):
+        body = self.payload(unpaid_amount=-1500, collected_amount=0)
+        del body['memo']
+        response = self.manager_client.post(self.url, body, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        row = self.manager_client.get(self.url, {'date': str(self.day)}).data['rows'][0]
+        self.assertEqual(row['unpaid_amount'], -1500)
+        self.assertEqual(row['memo'], '')
+        self.assertEqual(row['history'][0]['after']['unpaid_amount'], -1500)
 
     def test_legacy_routes_cannot_record_deferred_financial_values(self):
         self.assertEqual(self.cast_client.post('/api/cast/checkout/', {'date': str(self.day),
