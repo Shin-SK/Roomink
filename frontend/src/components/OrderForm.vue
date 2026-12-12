@@ -66,7 +66,9 @@ const editConflict = ref(false)
 const latestOrder = ref(null)
 const refreshingOrder = ref(false)
 const phoneHint = ref(props.initialPhone || '')
-const shiftCastIds = ref(null) // null=未取得（絞り込みなし）, Set=取得済み
+const shiftCastIds = ref(null)
+const shiftLoadError = ref(false)
+let shiftRequest = 0
 
 const form = ref({
   customer: props.initialCustomerId || '',
@@ -242,23 +244,11 @@ const filteredCasts = computed(() => {
   const q = castSearch.value.trim()
   let list = [...casts.value]
   if (q) list = list.filter(c => c.name.includes(q))
-  if (!isEdit.value && shiftCastIds.value) {
-    list.sort((a, b) => {
-      const aShift = shiftCastIds.value.has(a.id) ? 0 : 1
-      const bShift = shiftCastIds.value.has(b.id) ? 0 : 1
-      return aShift - bShift || a.name.localeCompare(b.name, 'ja')
-    })
+  if (!isEdit.value) {
+    list = list.filter(c => shiftCastIds.value?.has(Number(c.id)))
+    list.sort((a, b) => a.name.localeCompare(b.name, 'ja'))
   }
   return list
-})
-
-function isCastOffShift(cast) {
-  return !isEdit.value && shiftCastIds.value && !shiftCastIds.value.has(cast.id)
-}
-
-const selectedCastIsOffShift = computed(() => {
-  if (!form.value.cast || !shiftCastIds.value) return false
-  return !shiftCastIds.value.has(Number(form.value.cast))
 })
 
 const selectedCastName = computed(() => {
@@ -431,16 +421,22 @@ async function loadMasters() {
 }
 
 async function loadShiftCasts(date) {
-  if (isEdit.value || !date) return
+  if (isEdit.value) return
+  const request = ++shiftRequest
+  shiftCastIds.value = null
+  shiftLoadError.value = false
+  if (!date) return
   try {
     const data = await api.getSchedule(date)
+    if (request !== shiftRequest) return
     const list = Array.isArray(data?.casts) ? data.casts : []
     const availableIds = list
       .filter(c => Array.isArray(c.shifts) && c.shifts.some(s => !s.is_absent))
-      .map(c => c.id)
+      .map(c => Number(c.id))
     shiftCastIds.value = new Set(availableIds)
-  } catch (e) {
-    shiftCastIds.value = null
+    if (!shiftCastIds.value.has(Number(form.value.cast))) form.value.cast = ''
+  } catch {
+    if (request === shiftRequest) shiftLoadError.value = true
   }
 }
 
@@ -535,9 +531,8 @@ async function submitCreate() {
     errorMsg.value = '顧客・キャスト・コースは必須です'
     return
   }
-  if (selectedCastIsOffShift.value && !confirm(
-    'このキャストは指定日にシフトがありません。ルーム未定の確定予約として作成しますか？'
-  )) {
+  if (!shiftCastIds.value?.has(Number(form.value.cast))) {
+    errorMsg.value = '予約日の出勤キャストを選択してください。'
     return
   }
   if (form.value.payment_method === 'UNSET' && !confirm('支払い方法が未設定です。このまま予約を作成しますか？')) {
@@ -880,7 +875,6 @@ function formatYen(n) {
                   :aria-pressed="form.cast === c.id"
                   :class="{
                     active: form.cast === c.id,
-                    'is-off-shift': isCastOffShift(c),
                     'has-customer-history': castHistory(c),
                     'is-customer-ng': isCustomerNgForCast(c),
                   }"
@@ -905,17 +899,18 @@ function formatYen(n) {
                     :key="`${c.id}-${label}`"
                     class="cast-chip__nomination"
                   >{{ label }}</span>
-                  <span v-if="isCastOffShift(c)" class="cast-chip__off-shift">シフト外</span>
                 </div>
                 <div v-if="filteredCasts.length === 0" class="text-muted small py-2 px-1">
-                  該当なし
+                  <template v-if="shiftLoadError">
+                    出勤キャストを読み込めませんでした。
+                    <button type="button" class="btn btn-link btn-sm p-0" @click="loadShiftCasts(form.startDate)">再試行</button>
+                  </template>
+                  <template v-else-if="!isEdit && form.startDate && !shiftCastIds">出勤キャストを読み込み中…</template>
+                  <template v-else>該当なし</template>
                 </div>
               </div>
-              <div v-if="selectedCastName" class="small text-muted mt-1">
+              <div v-if="selectedCastName && (isEdit || shiftCastIds?.has(Number(form.cast)))" class="small text-muted mt-1">
                 選択中: <strong>{{ selectedCastName }}</strong>
-              </div>
-              <div v-if="selectedCastIsOffShift" class="alert alert-warning py-2 px-3 mt-2 mb-0 small">
-                シフト外のため、予約は「ルーム未定」で作成されます。後からシフトとルームを登録してください。
               </div>
             </div>
 
@@ -1312,11 +1307,6 @@ function formatYen(n) {
     background: rgba(var(--bs-primary-rgb), 0.08);
   }
 
-  &.is-off-shift:not(.active) {
-    opacity: 0.5;
-    filter: grayscale(0.8);
-  }
-
   &.has-customer-history:not(.active) {
     border-color: #f2a23a;
     background: #fff8eb;
@@ -1352,12 +1342,6 @@ function formatYen(n) {
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 100%;
-  }
-
-  &__off-shift {
-    font-size: 0.6rem;
-    color: #64748b;
-    line-height: 1;
   }
 
   &__history,
