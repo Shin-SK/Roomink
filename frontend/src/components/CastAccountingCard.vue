@@ -24,9 +24,9 @@ function open() {
 }
 async function save() {
   if (saving.value) return
-  const valid = n => n === '' || (Number.isSafeInteger(n) && n >= 0 && n <= 2147483647)
-  if (!valid(collected.value) || !valid(unpaid.value) || !memo.value.trim()) {
-    error.value = '金額は0円以上の整数、未確認なら空欄にしてください。確認内容・変更理由も入力してください。'
+  const valid = (n, min) => n === '' || (Number.isSafeInteger(n) && n >= min && n <= 2147483647)
+  if (!valid(collected.value, 0) || !valid(unpaid.value, -2147483648)) {
+    error.value = '回収金額は0円以上、未受取残額はマイナスも可です。整数で入力し、未確認の場合は空欄にしてください。'
     return
   }
   saving.value = true
@@ -74,11 +74,11 @@ async function refreshKeepingInput() {
       <div v-if="error" class="alert alert-danger small" role="alert">{{ error }}</div>
       <div class="row g-3">
         <div class="col-sm-6"><label :for="`collected-${row.cast_id}`" class="form-label small">実際に回収できた金額（円）</label><input :id="`collected-${row.cast_id}`" v-model.number="collected" type="number" min="0" step="1" class="form-control" placeholder="未確認なら空欄" :disabled="saving"></div>
-        <div class="col-sm-6"><label :for="`unpaid-${row.cast_id}`" class="form-label small">{{ date }} 時点の未受取残額（円）</label><input :id="`unpaid-${row.cast_id}`" v-model.number="unpaid" type="number" min="0" step="1" class="form-control" placeholder="未確認なら空欄" :disabled="saving"></div>
+        <div class="col-sm-6"><label :for="`unpaid-${row.cast_id}`" class="form-label small">{{ date }} 時点の未受取残額（円）</label><input :id="`unpaid-${row.cast_id}`" v-model.number="unpaid" type="number" min="-2147483648" max="2147483647" step="1" class="form-control" placeholder="未確認なら空欄" :disabled="saving"></div>
       </div>
       <p class="small text-muted mt-2">未受取額は今回増えた額ではなく、この時点でまだ渡していない合計額です。0円は「残額なしと確認済み」、空欄は「未確認」です。回収金額から自動計算しません。</p>
-      <label :for="`accounting-memo-${row.cast_id}`" class="form-label small">確認内容・変更理由</label>
-      <textarea :id="`accounting-memo-${row.cast_id}`" v-model="memo" class="form-control mb-2" rows="3" maxlength="1000" required :disabled="saving" placeholder="LINEで確認した内容など"></textarea>
+      <label :for="`accounting-memo-${row.cast_id}`" class="form-label small">確認内容・変更理由（任意）</label>
+      <textarea :id="`accounting-memo-${row.cast_id}`" v-model="memo" class="form-control mb-2" rows="3" maxlength="1000" :disabled="saving" placeholder="LINEで確認した内容など"></textarea>
       <button type="submit" class="btn btn-primary btn-sm me-2" :disabled="saving">{{ saving ? '保存中…' : '確認内容を保存' }}</button>
       <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="saving" @click="editing = false">閉じる</button>
       <button v-if="error" type="button" class="btn btn-link btn-sm" :disabled="saving" @click="refreshKeepingInput">入力を残して最新内容を取得</button>

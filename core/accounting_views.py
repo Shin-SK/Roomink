@@ -96,14 +96,14 @@ class CastAccountingView(APIView):
         if isinstance(version, bool) or not isinstance(version, int) or version != before["version"]:
             return Response({"detail": "内容が更新されています。入力を残して最新内容を確認してください。"}, status=409)
         amounts = {}
-        for name in ("collected_amount", "unpaid_amount"):
+        for name, minimum in (("collected_amount", 0), ("unpaid_amount", -2147483648)):
             value = data.get(name)
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 2147483647):
-                raise ValidationError("金額は0以上の整数、未確認の場合は空欄にしてください。")
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= 2147483647):
+                raise ValidationError("回収金額は0円以上、未受取残額はマイナスも可です。整数で入力し、未確認の場合は空欄にしてください。")
             amounts[name] = value
-        memo = data.get("memo")
-        if not isinstance(memo, str) or not memo.strip() or len(memo) > 1000:
-            raise ValidationError("確認内容・変更理由を1〜1000文字で入力してください。")
+        memo = data.get("memo", "")
+        if not isinstance(memo, str) or len(memo) > 1000:
+            raise ValidationError("確認内容・変更理由は1000文字以内で入力してください。")
         record = record or CastAccountingConfirmation(store=store, cast=cast, date=day)
         for name, value in amounts.items():
             setattr(record, name, value)

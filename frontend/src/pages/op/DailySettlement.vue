@@ -20,15 +20,18 @@ const addedAccountingIds = ref([])
 const accountingCast = ref('')
 const accountingMode = computed(() => accountingData.value.deferred || accountingRows.value.length || rows.value.some(row => row.settlement_mode === 'DEFERRED'))
 const accountingCards = computed(() => {
-  const result = new Map(rows.value.filter(row => row.settlement_mode === 'DEFERRED').map(row => [row.cast_id, row]))
-  for (const entry of accountingRows.value) if (!result.has(entry.cast_id)) result.set(entry.cast_id, entry)
+  const result = new Map(rows.value.filter(row => row.settlement_mode === 'DEFERRED' && Number(row.total_sales) !== 0).map(row => [row.cast_id, row]))
   for (const id of addedAccountingIds.value) {
-    const cast = accountingData.value.casts?.find(cast => cast.cast_id === id)
+    const cast = accountingRows.value.find(row => row.cast_id === id) || accountingData.value.casts?.find(cast => cast.cast_id === id)
     if (cast && !result.has(id)) result.set(id, { ...cast, confirmed_unpaid: accountingData.value.unpaid_balances?.[id] ?? null })
   }
   return [...result.values()]
 })
-const availableAccountingCasts = computed(() => (accountingData.value.casts || []).filter(cast => !accountingCards.value.some(row => row.cast_id === cast.cast_id)))
+const availableAccountingCasts = computed(() => {
+  const casts = new Map((accountingData.value.casts || []).map(cast => [cast.cast_id, cast]))
+  for (const entry of accountingRows.value) if (!casts.has(entry.cast_id)) casts.set(entry.cast_id, entry)
+  return [...casts.values()].filter(cast => !accountingCards.value.some(row => row.cast_id === cast.cast_id))
+})
 function addAccountingCast() {
   if (accountingCast.value) addedAccountingIds.value.push(Number(accountingCast.value))
   accountingCast.value = ''
@@ -224,7 +227,7 @@ function formatDt(iso) {
           <p class="small text-muted">回収金が届いてから、確認できた実額と内容を記録してください。当日の金額入力は不要です。前回分はLINEで相談し、下の当日計算には自動で加算しません。ルーム残金も別の記録です。</p>
           <p class="small text-muted">未受取残額は、選択した日付時点の確認記録です。現在の残額を記録するときは今日の日付を選んでください。勤務がないキャストも選べます。</p>
           <div v-if="availableAccountingCasts.length" class="d-flex flex-wrap align-items-end gap-2 mb-3">
-            <div><label for="accounting-add-cast" class="form-label small">勤務・売上のないキャストを確認</label><select id="accounting-add-cast" v-model="accountingCast" class="form-select"><option value="">キャストを選択</option><option v-for="cast in availableAccountingCasts" :key="cast.cast_id" :value="cast.cast_id">{{ cast.cast_name }}</option></select></div>
+            <div><label for="accounting-add-cast" class="form-label small">当日の売上がないキャストを確認</label><select id="accounting-add-cast" v-model="accountingCast" class="form-select"><option value="">キャストを選択</option><option v-for="cast in availableAccountingCasts" :key="cast.cast_id" :value="cast.cast_id">{{ cast.cast_name }}</option></select></div>
             <button type="button" class="btn btn-outline-primary" :disabled="!accountingCast" @click="addAccountingCast">確認欄を表示</button>
           </div>
           <CastAccountingCard v-for="row in accountingCards" :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate" :entry="accountingRows.find(item => item.cast_id === row.cast_id)" @saved="refreshAccounting" />

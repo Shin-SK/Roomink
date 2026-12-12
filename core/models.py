@@ -2071,7 +2071,7 @@ class CastAccountingConfirmation(models.Model):
     cast = models.ForeignKey(Cast, on_delete=models.CASCADE)
     date = models.DateField()
     collected_amount = models.PositiveIntegerField(null=True, blank=True)
-    unpaid_amount = models.PositiveIntegerField(null=True, blank=True)
+    unpaid_amount = models.IntegerField(null=True, blank=True)
     memo = models.TextField(blank=True, default="")
     version = models.PositiveIntegerField(default=0)
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
