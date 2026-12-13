@@ -86,7 +86,7 @@ class CapacitySnapshot:
             start__lt=right + self.margin, end__gt=left - self.margin).exclude(pk=exclude_order_id))
         self.unavailable = list(CastUnavailableTime.objects.filter(store=store,
             start_at__lt=right, end_at__gt=left))
-        self.targets = {c.pk: {cast.pk for cast in c.target_casts.all()}
+        self.targets = {c.pk: c.cast_policy()
             for c in Course.objects.filter(store=store).prefetch_related('target_casts')}
         self.customers = {c.pk: (c, {cast.pk for cast in c.ng_casts.all()})
             for c in Customer.objects.filter(pk__in={o.customer_id for o in self.pending})
@@ -117,11 +117,13 @@ class CapacitySnapshot:
             (o.start, o.end, o.course_id, o.customer_id, None, o.created_by_id is None) for o in connected]
         requests = []
         for begins, ends, course_id, customer_id, fixed, is_online in items:
-            targets = self.targets[course_id]
+            excludes, targets = self.targets[course_id]
             customer_info = self.customers.get(customer_id)
             options = []
             for candidate in ([fixed] if fixed else self.casts):
-                if candidate.is_booking_queue or (targets and candidate.pk not in targets):
+                if candidate.is_booking_queue or (
+                    candidate.pk in targets if excludes else targets and candidate.pk not in targets
+                ):
                     continue
                 if customer_info:
                     person, ng = customer_info

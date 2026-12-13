@@ -44,6 +44,8 @@ async function registerCaller() {
 }
 
 const isEdit = computed(() => props.mode === 'edit')
+const restrictCastChoices = computed(() => !props.completedCorrection
+  && (!isEdit.value || ['REQUESTED', 'CONFIRMED', 'IN_PROGRESS', 'PENDING_FINALIZE'].includes(props.initialOrder?.status)))
 const correctionReason = ref('')
 
 const customers = ref([])
@@ -69,6 +71,7 @@ const phoneHint = ref(props.initialPhone || '')
 const shiftCastIds = ref(null)
 const shiftLoadError = ref(false)
 let shiftRequest = 0
+let shiftLookupReady = false
 
 const form = ref({
   customer: props.initialCustomerId || '',
@@ -244,7 +247,7 @@ const filteredCasts = computed(() => {
   const q = castSearch.value.trim()
   let list = [...casts.value]
   if (q) list = list.filter(c => c.name.includes(q))
-  if (!isEdit.value) {
+  if (restrictCastChoices.value) {
     list = list.filter(c => shiftCastIds.value?.has(Number(c.id)))
     list.sort((a, b) => a.name.localeCompare(b.name, 'ja'))
   }
@@ -253,7 +256,7 @@ const filteredCasts = computed(() => {
 
 const selectedCastName = computed(() => {
   const c = casts.value.find(c => c.id === form.value.cast)
-  return c ? c.name : ''
+  return c?.name || (isEdit.value && form.value.cast ? editBaseline.value?.cast_name || '' : '')
 })
 
 const selectedCourse = computed(() =>
@@ -421,7 +424,7 @@ async function loadMasters() {
 }
 
 async function loadShiftCasts(date) {
-  if (isEdit.value) return
+  if (!restrictCastChoices.value) return
   const request = ++shiftRequest
   shiftCastIds.value = null
   shiftLoadError.value = false
@@ -434,7 +437,12 @@ async function loadShiftCasts(date) {
       .filter(c => Array.isArray(c.shifts) && c.shifts.some(s => !s.is_absent))
       .map(c => Number(c.id))
     shiftCastIds.value = new Set(availableIds)
-    if (!shiftCastIds.value.has(Number(form.value.cast))) form.value.cast = ''
+    const keepOriginal = isEdit.value && !editBaseline.value?.is_free_pending
+      && Number(form.value.cast) === Number(editBaseline.value?.cast)
+    if (!keepOriginal && !shiftCastIds.value.has(Number(form.value.cast))) {
+      form.value.cast = isEdit.value && !editBaseline.value?.is_free_pending
+        ? editBaseline.value?.cast || '' : ''
+    }
   } catch {
     if (request === shiftRequest) shiftLoadError.value = true
   }
@@ -442,12 +450,13 @@ async function loadShiftCasts(date) {
 
 onMounted(async () => {
   await loadMasters()
+  shiftLookupReady = true
   await loadShiftCasts(form.value.startDate)
 })
 
 watch(() => form.value.startDate, (val) => {
-  if (!isEdit.value) loadShiftCasts(val)
-})
+  if (shiftLookupReady && restrictCastChoices.value) loadShiftCasts(val)
+}, { flush: 'sync' })
 
 watch(() => form.value.customer, (customerId) => {
   loadCustomerContext(customerId)
@@ -582,6 +591,12 @@ async function submitEdit() {
   }
   if (!form.value.cast || !form.value.course) {
     errorMsg.value = 'キャスト・コースは必須です'
+    return
+  }
+  if (restrictCastChoices.value
+    && (editBaseline.value?.is_free_pending || Number(form.value.cast) !== Number(editBaseline.value?.cast))
+    && !shiftCastIds.value?.has(Number(form.value.cast))) {
+    errorMsg.value = '予約日の出勤キャストを選択してください'
     return
   }
   if (!startDateTime.value || !endDateTime.value) {
@@ -905,12 +920,15 @@ function formatYen(n) {
                     出勤キャストを読み込めませんでした。
                     <button type="button" class="btn btn-link btn-sm p-0" @click="loadShiftCasts(form.startDate)">再試行</button>
                   </template>
-                  <template v-else-if="!isEdit && form.startDate && !shiftCastIds">出勤キャストを読み込み中…</template>
+                  <template v-else-if="restrictCastChoices && form.startDate && !shiftCastIds">出勤キャストを読み込み中…</template>
                   <template v-else>該当なし</template>
                 </div>
               </div>
               <div v-if="selectedCastName && (isEdit || shiftCastIds?.has(Number(form.cast)))" class="small text-muted mt-1">
                 選択中: <strong>{{ selectedCastName }}</strong>
+                <span v-if="isEdit && restrictCastChoices && shiftCastIds && !shiftCastIds.has(Number(form.cast))">（既存担当・出勤候補外）</span>
+                <button v-if="isEdit && restrictCastChoices && !editBaseline?.is_free_pending && editBaseline?.cast && Number(form.cast) !== Number(editBaseline.cast)"
+                  type="button" class="btn btn-link btn-sm p-0 ms-2" @click="form.cast = editBaseline.cast">既存担当に戻す</button>
               </div>
             </div>
 

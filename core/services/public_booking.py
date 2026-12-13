@@ -92,7 +92,7 @@ def serialize_public_booking_options(store, business_date=None):
             "name": course.name,
             "duration": course.duration,
             "price": course.price,
-            "target_cast_ids": list(course.target_casts.values_list("id", flat=True)),
+            **course.booking_cast_fields(),
         })
     options = [
         {"id": option.id, "name": option.name, "price": option.price}
@@ -140,7 +140,7 @@ def get_public_booking_slots(store, cast_id, course_id, business_date, now=None,
     course = Course.objects.filter(store=store, pk=course_id).first()
     if cast is None or course is None:
         return []
-    if course.target_casts.exists() and not course.target_casts.filter(pk=cast.pk).exists():
+    if not course.allows_cast(cast.pk):
         return []
     slots = build_available_order_slots(
         store,

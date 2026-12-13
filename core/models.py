@@ -655,6 +655,24 @@ class Course(models.Model):
         "Cast", blank=True, related_name="available_courses",
         help_text="表示対象キャスト（空なら全員に表示）",
     )
+    # Null retains legacy allow-list semantics. An empty exclusion list means everyone.
+    excluded_cast_ids = models.JSONField(null=True, blank=True, default=None)
+
+    def cast_policy(self):
+        if self.excluded_cast_ids is not None:
+            return True, set(self.excluded_cast_ids)
+        return False, {cast.pk for cast in self.target_casts.all()}
+
+    def allows_cast(self, cast_id):
+        excludes, ids = self.cast_policy()
+        return cast_id not in ids if excludes else not ids or cast_id in ids
+
+    def booking_cast_fields(self):
+        excludes, ids = self.cast_policy()
+        return {
+            "target_cast_ids": [] if excludes else sorted(ids),
+            "excluded_cast_ids": sorted(ids) if excludes else None,
+        }
 
     def __str__(self):
         return self.name

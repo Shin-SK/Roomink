@@ -365,15 +365,30 @@ class CourseSerializer(serializers.ModelSerializer):
         source="target_casts", many=True,
         queryset=Cast.objects.all(), required=False,
     )
+    excluded_cast_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_null=True,
+    )
 
     class Meta:
         model = Course
-        fields = ["id", "store", "name", "duration", "price", "target_cast_ids"]
+        fields = ["id", "store", "name", "duration", "price", "target_cast_ids", "excluded_cast_ids"]
         read_only_fields = ["store"]
 
     def validate(self, attrs):
         store = getattr(self.instance, "store", None) or self.context.get("store")
         target_casts = attrs.get("target_casts")
+        if "excluded_cast_ids" in attrs:
+            ids = attrs["excluded_cast_ids"]
+            if ids is None or target_casts is not None:
+                raise serializers.ValidationError({"excluded_cast_ids": "対象外キャストだけを指定してください。"})
+            valid = set(Cast.objects.filter(store=store, is_booking_queue=False, pk__in=ids).values_list("pk", flat=True))
+            if valid != set(ids):
+                raise serializers.ValidationError({"excluded_cast_ids": "この店舗のキャストを指定してください。"})
+            attrs["excluded_cast_ids"] = sorted(valid)
+        elif target_casts is not None and self.instance is not None and self.instance.excluded_cast_ids is not None:
+            raise serializers.ValidationError({"target_cast_ids": "画面を再読み込みし、対象外キャストを指定してください。"})
+        elif self.instance is None and target_casts is None:
+            attrs["excluded_cast_ids"] = []
         if store is not None and target_casts is not None:
             foreign_casts = [cast for cast in target_casts if cast.store_id != store.id]
             if foreign_casts:
@@ -1975,6 +1990,10 @@ class OrderCreateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
                 store=store,
             )
             validated_data["cast"] = cast
+            if self.context.get("member_booking"):
+                course = Course.objects.get(pk=validated_data["course"].pk, store=store)
+                if not course.allows_cast(cast.pk):
+                    raise serializers.ValidationError({"course": "このキャストは選択したコースの対象外です。"})
             room = validated_data.get("room")
             if room is not None:
                 room = Room.objects.select_for_update().get(pk=room.pk, store=store)
@@ -2249,10 +2268,9 @@ class OrderUpdateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
                 from core.services.booking_restrictions import customer_booking_blocked
                 selected_cast = validated_data.get("cast", instance.cast)
                 selected_course = validated_data.get("course", instance.course)
-                targets = selected_course.target_casts
                 if customer_booking_blocked(instance.customer, selected_cast.pk, online=instance.created_by_id is None):
                     raise serializers.ValidationError({"cast": "このお客様を担当できるセラピストを選択してください。"})
-                if targets.exists() and not targets.filter(pk=selected_cast.pk).exists():
+                if not selected_course.allows_cast(selected_cast.pk):
                     raise serializers.ValidationError({"cast": "このコースを担当できるセラピストを選択してください。"})
                 selected_shift = find_covering_shift(
                     store, selected_cast, validated_data.get("start", instance.start),
