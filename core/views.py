@@ -3080,10 +3080,9 @@ class CustomerBookingOptionsView(APIView):
         courses_qs = Course.objects.filter(store=store).prefetch_related("target_casts").order_by("id")
         courses = []
         for c in courses_qs:
-            tc_ids = list(c.target_casts.values_list("id", flat=True))
             courses.append({
                 "id": c.id, "name": c.name, "duration": c.duration,
-                "price": c.price, "target_cast_ids": tc_ids,
+                "price": c.price, **c.booking_cast_fields(),
             })
         options = [{"id": o.id, "name": o.name, "price": o.price} for o in Option.objects.filter(store=store).order_by("id")]
 
@@ -3102,7 +3101,7 @@ class CustomerBookingCreateView(APIView):
         data["customer"] = customer.id
         data["service_recipient_name"] = ""
 
-        serializer = OrderCreateSerializer(data=data)
+        serializer = OrderCreateSerializer(data=data, context={"member_booking": True})
         serializer.is_valid(raise_exception=True)
         order = serializer.save()
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)

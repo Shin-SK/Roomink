@@ -1,4 +1,5 @@
 <script setup>
+import { courseAllowsCast } from '../../utils/courseCastPolicy.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, normalizePhone } from '../../api.js'
@@ -72,9 +73,9 @@ const selectedCast = computed(() => casts.value.find(item => item.id === Number(
 const selectedCourse = computed(() => courses.value.find(item => item.id === Number(form.value.course)))
 const nominationPrice = computed(() => form.value.cast && form.value.cast !== "free" ? 1000 : 0)
 const eligibleCourses = computed(() => courses.value.filter(item => (
-  !item.target_cast_ids?.length || (form.value.cast === "free"
-    ? casts.value.some(cast => item.target_cast_ids.includes(cast.id))
-    : item.target_cast_ids.includes(Number(form.value.cast)))
+  form.value.cast === "free"
+    ? casts.value.some(cast => courseAllowsCast(item, cast.id))
+    : courseAllowsCast(item, form.value.cast)
 )))
 const areaOptions = computed(() => [...new Set(casts.value.flatMap(cast => cast.area_names || []))].sort())
 const durationOptions = computed(() => [...new Set(eligibleCourses.value.map(course => course.duration))].sort((a, b) => a - b))

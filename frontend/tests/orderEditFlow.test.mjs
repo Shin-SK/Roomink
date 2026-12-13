@@ -47,6 +47,51 @@ const initial = {
 const latest = { ...initial, option_ids: [3, 4], options: ['既存', '追加'], options_price: 7000, total_price: 27000, updated_at: '2026-10-16T08:01:00.123456Z' }
 const conflict = () => Object.assign(new Error('予約が更新されています'), { status: 409 })
 
+test('active reservation edits offer only working casts and preserve the off-shift original', async () => {
+  const schedules = []
+  const patches = []
+  const order = { ...initial, status: 'REQUESTED', cast_name: '元担当' }
+  const api = {
+    getReceptionStaffs: async () => ({ staffs: [] }), getCustomers: async () => [],
+    getCasts: async () => [{ id: 1, name: '元担当' }, { id: 2, name: '出勤' }, { id: 3, name: '欠勤' }],
+    getCourses: async () => [{ id: 1, duration: 60, price: 20000 }], getOptions: async () => [],
+    getExtensions: async () => [], getNominationFees: async () => [], getMedia: async () => [],
+    getDiscounts: async () => [], getPaymentFeeSettings: async () => ({}),
+    getCustomerReservationContext: async () => ({}),
+    getSchedule: date => new Promise(resolve => schedules.push({ date, resolve })),
+    updateOrder: async (id, patch) => { patches.push(patch); return order },
+  }
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+  const { state, unmount } = await mountSource('../src/components/OrderForm.vue', {
+    mode: 'edit', initialOrder: order, orderId: 1, apiClient: api,
+  })
+  try {
+    assert.equal(schedules[0].date, order.business_date)
+    assert.deepEqual(state.filteredCasts, [])
+    schedules[0].resolve({ casts: [{ id: 2, shifts: [{}] }, { id: 3, shifts: [{ is_absent: true }] }] })
+    await flush()
+    assert.deepEqual(state.filteredCasts.map(c => c.id), [2])
+    state.form.memo = '担当を維持'
+    await state.submitEdit()
+    assert.equal(state.form.cast, 1)
+    assert.equal(patches[0].memo, '担当を維持')
+    assert.equal('cast' in patches[0], false)
+    state.form.cast = 2
+    state.form.startDate = '2026-10-17'
+    await nextTick()
+    await state.submitEdit()
+    assert.equal(patches.length, 1)
+    state.form.startDate = '2026-10-18'
+    await nextTick()
+    schedules[2].resolve({ casts: [] })
+    await flush()
+    schedules[1].resolve({ casts: [{ id: 2, shifts: [{}] }] })
+    await flush()
+    assert.equal(state.form.cast, 1)
+    assert.deepEqual(state.filteredCasts, [])
+  } finally { unmount() }
+})
+
 test('order contact phone follows the contact customer and ignores stale responses', async () => {
   const requests = []
   globalThis.__contactPhoneApi = {

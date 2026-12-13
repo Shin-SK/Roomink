@@ -61,6 +61,26 @@ class FreeBookingQueueTest(TestCase):
         self.assertEqual(self.book(0).status_code, 201)
         self.assertEqual(self.book(1).status_code, 409)
 
+    def test_excluding_all_casts_removes_named_and_free_slots_and_blocks_assignment(self):
+        order_id = self.book().data["id"]
+        self.course.excluded_cast_ids = [self.cast.pk]
+        self.course.save(update_fields=["excluded_cast_ids"])
+        for cast in (self.cast.pk, "free"):
+            result = self.client.get("/api/public/booking/slots/", {
+                "store": self.store.pk, "cast": cast, "course": self.course.pk,
+                "date": str(self.business_date),
+            })
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data["slots"], [])
+        self.assertEqual(self.book(1).status_code, 409)
+        order = Order.objects.get(pk=order_id)
+        changed = self.manager_client().patch(f"/api/orders/{order_id}/", {
+            "cast": self.cast.pk, "expected_updated_at": order.updated_at.isoformat(),
+        }, format="json")
+        self.assertEqual(changed.status_code, 400, changed.data)
+        order.refresh_from_db()
+        self.assertTrue(order.is_free_pending)
+
     def test_slot_enumeration_reads_capacity_once_for_all_times(self):
         for index in range(4):
             self.add_cast(index)
@@ -188,6 +208,20 @@ class FreeBookingQueueTest(TestCase):
             'start':datetime(2030,1,15,12,30,tzinfo=TOKYO).isoformat(),
         }, format='json')
         self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(Order.objects.count(), 0)
+
+    def test_member_booking_rejects_excluded_cast_on_save(self):
+        self.course.excluded_cast_ids = [self.cast.pk]
+        self.course.save(update_fields=["excluded_cast_ids"])
+        user = get_user_model().objects.create_user(username="excluded-cast-member")
+        Customer.objects.create(store=self.store, user=user, phone="09011112222")
+        self.client.force_authenticate(user)
+        response = self.client.post("/api/cu/bookings/", {
+            "cast": self.cast.pk, "course": self.course.pk,
+            "start": datetime(2030, 1, 15, 12, 30, tzinfo=TOKYO).isoformat(),
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("course", response.data)
         self.assertEqual(Order.objects.count(), 0)
 
     def test_matcher_reassigns_flexible_request_to_leave_specialist_available(self):

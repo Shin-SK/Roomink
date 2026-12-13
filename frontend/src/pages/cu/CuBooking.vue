@@ -1,4 +1,5 @@
 <script setup>
+import { courseAllowsCast } from '../../utils/courseCastPolicy.js'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import LayoutCustomer from '../../components/LayoutCustomer.vue'
@@ -79,7 +80,7 @@ watch(
     // コース選択をリセット（対象外になった場合）
     if (form.value.course && cast) {
       const c = courses.value.find(co => co.id === Number(form.value.course))
-      if (c && c.target_cast_ids && c.target_cast_ids.length > 0 && !c.target_cast_ids.includes(cast)) {
+      if (c && !courseAllowsCast(c, cast)) {
         form.value.course = ''
       }
     }
@@ -127,9 +128,7 @@ const selectedCastName = computed(() => {
 
 const filteredCourses = computed(() => {
   if (!form.value.cast) return courses.value
-  return courses.value.filter(c =>
-    !c.target_cast_ids || c.target_cast_ids.length === 0 || c.target_cast_ids.includes(form.value.cast)
-  )
+  return courses.value.filter(c => courseAllowsCast(c, form.value.cast))
 })
 
 const selectedCourse = computed(() => courses.value.find(c => c.id === Number(form.value.course)))

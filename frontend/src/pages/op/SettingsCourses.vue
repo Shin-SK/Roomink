@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import LayoutOperator from '../../components/LayoutOperator.vue'
 import { api } from '../../api.js'
+import { courseAllowsCast } from '../../utils/courseCastPolicy.js'
 
 const loading = ref(true)
 const error = ref('')
@@ -16,7 +17,7 @@ const formError = ref('')
 const saving = ref(false)
 
 function emptyForm() {
-  return { name: '', duration: 60, price: 0, target_cast_ids: [] }
+  return { name: '', duration: 60, price: 0, excluded_cast_ids: [] }
 }
 
 async function loadCourses() {
@@ -25,7 +26,7 @@ async function loadCourses() {
   try {
     const [courseData, castData] = await Promise.all([api.getCourses(), api.getCasts()])
     courses.value = Array.isArray(courseData) ? courseData : []
-    casts.value = Array.isArray(castData) ? castData : []
+    casts.value = Array.isArray(castData) ? castData.filter(c => !c.is_booking_queue) : []
   } catch (e) {
     error.value = e.message
   } finally {
@@ -44,25 +45,20 @@ function openCreate() {
 
 function openEdit(c) {
   editingId.value = c.id
-  form.value = { name: c.name, duration: c.duration, price: c.price, target_cast_ids: c.target_cast_ids || [] }
+  form.value = { name: c.name, duration: c.duration, price: c.price, excluded_cast_ids: excludedCasts(c).map(cast => cast.id) }
   formError.value = ''
   showForm.value = true
 }
 
-function toggleTargetCast(castId) {
-  const idx = form.value.target_cast_ids.indexOf(castId)
-  if (idx >= 0) {
-    form.value.target_cast_ids.splice(idx, 1)
-  } else {
-    form.value.target_cast_ids.push(castId)
-  }
+function excludedCasts(course) {
+  return casts.value.filter(cast => !courseAllowsCast(course, cast.id))
 }
 
 async function onSave() {
   saving.value = true
   formError.value = ''
   try {
-    const payload = { name: form.value.name, duration: form.value.duration, price: form.value.price, target_cast_ids: form.value.target_cast_ids }
+    const payload = { ...form.value }
     if (editingId.value) {
       await api.updateCourse(editingId.value, payload)
     } else {
@@ -117,7 +113,7 @@ async function onDelete(c) {
               <th>名前</th>
               <th style="width: 100px;">時間(分)</th>
               <th style="width: 120px;">料金</th>
-              <th>対象キャスト</th>
+              <th>対象外キャスト</th>
               <th style="width: 50px;"></th>
             </tr>
           </thead>
@@ -127,8 +123,8 @@ async function onDelete(c) {
               <td>{{ c.duration }}</td>
               <td>{{ c.price.toLocaleString() }}円</td>
               <td>
-                <span v-if="!c.target_cast_ids || !c.target_cast_ids.length" class="text-muted">全員</span>
-                <span v-else>{{ c.target_cast_ids.map(id => casts.find(ca => ca.id === id)?.name || id).join(', ') }}</span>
+                <span v-if="!excludedCasts(c).length" class="text-muted">なし（全員対象）</span>
+                <span v-else>{{ excludedCasts(c).map(cast => cast.name).join('、') }}</span>
               </td>
               <td>
                 <button class="btn btn-link p-0" @click="openEdit(c)">
@@ -165,18 +161,15 @@ async function onDelete(c) {
               <input v-model.number="form.price" type="number" class="form-control" min="0" />
             </div>
             <div class="mb-3">
-              <label class="form-label">表示対象キャスト <small class="text-muted">（未選択＝全員に表示）</small></label>
-              <div class="d-flex flex-wrap gap-1">
-                <button
-                  v-for="c in casts" :key="c.id"
-                  type="button"
-                  class="btn btn-sm"
-                  :class="form.target_cast_ids.includes(c.id) ? 'btn-primary' : 'btn-outline-secondary'"
-                  @click="toggleTargetCast(c.id)"
-                >{{ c.name }}</button>
+              <label class="form-label">対象外キャスト <small class="text-muted">（未選択なら全員対象）</small></label>
+              <div class="d-flex flex-wrap gap-2">
+                <label v-for="c in casts" :key="c.id" class="form-check">
+                  <input type="checkbox" class="form-check-input" v-model="form.excluded_cast_ids" :value="c.id" />
+                  {{ c.name }}
+                </label>
               </div>
-              <small v-if="form.target_cast_ids.length" class="text-muted mt-1 d-block">
-                {{ form.target_cast_ids.length }}名選択中
+              <small v-if="form.excluded_cast_ids.length" class="text-muted mt-1 d-block">
+                {{ form.excluded_cast_ids.length }}名を対象外に設定
               </small>
             </div>
           </div>
