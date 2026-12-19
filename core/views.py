@@ -3445,6 +3445,13 @@ class CustomerViewSet(viewsets.ModelViewSet):
             .filter(store=customer.store, status=Order.Status.DONE)
             .filter(Q(customer=customer) | Q(service_recipient_customer=customer))
         )
+        exclude_order_raw = (request.query_params.get("exclude_order") or "").strip()
+        if exclude_order_raw:
+            try:
+                exclude_order_id = int(exclude_order_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError({"exclude_order": "予約IDは整数で指定してください。"}) from exc
+            completed_orders = completed_orders.exclude(pk=exclude_order_id)
         history_rows = completed_orders.values("cast_id").annotate(
             visit_count=Count("id", distinct=True),
             last_visit_at=Max("start"),

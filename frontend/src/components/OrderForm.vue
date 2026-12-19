@@ -197,17 +197,29 @@ function clearCustomer() {
   customerContextError.value = ''
 }
 
-async function loadCustomerContext(customerId) {
+const contextCustomerId = computed(() => (
+  isEdit.value && props.initialOrder?.service_recipient_customer
+    ? props.initialOrder.service_recipient_customer
+    : form.value.customer
+))
+const excludeContextOrderId = computed(() => (
+  isEdit.value ? (props.orderId || props.initialOrder?.id || '') : ''
+))
+
+async function loadCustomerContext(customerId, excludeOrderId = '') {
   const requestId = ++customerContextRequest
-  if (!customerId || isEdit.value) {
+  if (!customerId) {
     customerContext.value = null
     customerContextError.value = ''
+    customerContextLoading.value = false
     return
   }
   customerContextLoading.value = true
   customerContextError.value = ''
   try {
-    const data = await api.getCustomerReservationContext(customerId)
+    const data = excludeOrderId
+      ? await api.getCustomerReservationContext(customerId, { excludeOrderId })
+      : await api.getCustomerReservationContext(customerId)
     if (requestId === customerContextRequest) customerContext.value = data
   } catch (e) {
     if (requestId === customerContextRequest) {
@@ -231,6 +243,13 @@ function isCustomerNgForCast(cast) {
   return (customerContext.value?.restrictions?.ng_casts || [])
     .some(item => Number(item.id) === Number(cast.id))
 }
+
+const selectedCastHistory = computed(() => (
+  form.value.cast ? castHistory({ id: Number(form.value.cast) }) : null
+))
+const selectedCastIsNg = computed(() => (
+  form.value.cast ? isCustomerNgForCast({ id: Number(form.value.cast) }) : false
+))
 
 const hasCustomerAttention = computed(() => {
   const restrictions = customerContext.value?.restrictions
@@ -458,9 +477,9 @@ watch(() => form.value.startDate, (val) => {
   if (shiftLookupReady && restrictCastChoices.value) loadShiftCasts(val)
 }, { flush: 'sync' })
 
-watch(() => form.value.customer, (customerId) => {
-  loadCustomerContext(customerId)
-})
+watch([contextCustomerId, excludeContextOrderId], ([customerId, excludeOrderId]) => {
+  loadCustomerContext(customerId, excludeOrderId)
+}, { immediate: true })
 
 watch(() => props.initialPhone, (val) => {
   phoneHint.value = val || ''
@@ -924,11 +943,23 @@ function formatYen(n) {
                   <template v-else>該当なし</template>
                 </div>
               </div>
-              <div v-if="selectedCastName && (isEdit || shiftCastIds?.has(Number(form.cast)))" class="small text-muted mt-1">
-                選択中: <strong>{{ selectedCastName }}</strong>
+              <div v-if="selectedCastName && (isEdit || shiftCastIds?.has(Number(form.cast)))" class="small text-muted mt-1 d-flex flex-wrap align-items-center gap-1">
+                <span>選択中: <strong class="text-dark">{{ selectedCastName }}</strong></span>
+                <template v-if="customerContext && !customerContextLoading">
+                  <span v-if="selectedCastIsNg" class="cast-usage-pill cast-usage-pill--ng">個別NG</span>
+                  <template v-if="selectedCastHistory">
+                    <span class="cast-usage-pill cast-usage-pill--used">{{ props.completedCorrection ? `過去の利用 ${selectedCastHistory.visit_count}回` : `利用 ${selectedCastHistory.visit_count}回` }}</span>
+                    <span
+                      v-for="label in selectedCastHistory.nomination_labels || []"
+                      :key="`selected-${form.cast}-${label}`"
+                      class="cast-usage-pill cast-usage-pill--nomination"
+                    >{{ label }}</span>
+                  </template>
+                  <span v-else class="cast-usage-pill cast-usage-pill--none">{{ props.completedCorrection ? '過去の利用なし' : '利用なし' }}</span>
+                </template>
                 <span v-if="isEdit && restrictCastChoices && shiftCastIds && !shiftCastIds.has(Number(form.cast))">（既存担当・出勤候補外）</span>
                 <button v-if="isEdit && restrictCastChoices && !editBaseline?.is_free_pending && editBaseline?.cast && Number(form.cast) !== Number(editBaseline.cast)"
-                  type="button" class="btn btn-link btn-sm p-0 ms-2" @click="form.cast = editBaseline.cast">既存担当に戻す</button>
+                  type="button" class="btn btn-link btn-sm p-0 ms-1" @click="form.cast = editBaseline.cast">既存担当に戻す</button>
               </div>
             </div>
 
@@ -1379,6 +1410,21 @@ function formatYen(n) {
   &__history { background: #f7a928; color: #3f2a00; }
   &__nomination { background: #ffead0; color: #8a4b00; }
   &__customer-ng { background: #dc3545; color: #fff; }
+}
+
+.cast-usage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.3;
+
+  &--used { background: #f7a928; color: #3f2a00; }
+  &--nomination { background: #ffead0; color: #8a4b00; }
+  &--ng { background: #dc3545; color: #fff; }
+  &--none { background: #e2e8f0; color: #475569; font-weight: 600; }
 }
 
 .customer-attention-panel {

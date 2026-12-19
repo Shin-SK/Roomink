@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LayoutOperator from '../../components/LayoutOperator.vue'
+import AttentionMemo from '../../components/AttentionMemo.vue'
 import OrderForm from '../../components/OrderForm.vue'
 import { api } from '../../api.js'
 import { getAuthRole } from '../../router.js'
@@ -33,6 +34,48 @@ watch([() => props.id, () => order.value?.customer], async ([orderId, customerId
   } finally {
     if (active) contactPhoneLoading.value = false
   }
+})
+const customerContext = ref(null)
+const customerContextLoading = ref(false)
+const customerContextError = ref('')
+const historyCustomerId = computed(() => order.value?.service_recipient_customer || order.value?.customer || '')
+watch([() => props.id, historyCustomerId], async ([orderId, customerId], _previous, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  customerContext.value = null
+  customerContextError.value = ''
+  customerContextLoading.value = false
+  if (!customerId || String(order.value?.id) !== String(orderId) || typeof api.getCustomerReservationContext !== 'function') return
+  customerContextLoading.value = true
+  try {
+    const data = await api.getCustomerReservationContext(customerId, { excludeOrderId: orderId })
+    if (active) customerContext.value = data
+  } catch (e) {
+    if (active) customerContextError.value = e?.message || '利用履歴と注意事項を確認できませんでした。'
+  } finally {
+    if (active) customerContextLoading.value = false
+  }
+})
+
+const orderCastHistory = computed(() => {
+  if (!order.value || order.value.is_free_pending || !order.value.cast) return null
+  return (customerContext.value?.cast_history || [])
+    .find(row => Number(row.cast_id) === Number(order.value.cast)) || null
+})
+const isOrderCastNg = computed(() => {
+  if (!order.value || order.value.is_free_pending || !order.value.cast) return false
+  return (customerContext.value?.restrictions?.ng_casts || [])
+    .some(item => Number(item.id) === Number(order.value.cast))
+})
+const hasCustomerAttention = computed(() => {
+  const restrictions = customerContext.value?.restrictions
+  return Boolean(
+    customerContext.value?.staff_memo
+    || customerContext.value?.attention_memo
+    || restrictions?.store_ng
+    || restrictions?.individual_cast_ng
+    || restrictions?.online_booking_ng
+  )
 })
 const acting = ref(false)
 const paymentMethodSaving = ref(false)
@@ -561,6 +604,26 @@ async function saveRecipientCustomerLink() {
           </div>
 
           <!-- サマリー -->
+          <div v-if="customerContextError" class="alert alert-warning py-2 px-3 small mb-3" role="alert">
+            <i class="ti ti-alert-triangle me-1"></i>{{ customerContextError }} 予約前に顧客詳細を確認してください。
+          </div>
+          <div v-else-if="hasCustomerAttention" class="customer-attention-panel mb-3" role="alert">
+            <div class="customer-attention-panel__title"><i class="ti ti-alert-triangle"></i> 予約前に確認</div>
+            <div class="d-flex flex-wrap gap-1 mb-2">
+              <span v-if="customerContext.restrictions.store_ng" class="badge bg-danger">店NG</span>
+              <span v-if="customerContext.restrictions.individual_cast_ng" class="badge bg-danger">個別セラピストNG</span>
+              <span v-if="customerContext.restrictions.online_booking_ng" class="badge bg-dark">ネット予約NG</span>
+            </div>
+            <div v-if="customerContext.restrictions.ng_casts?.length" class="small mb-1">
+              対象：{{ customerContext.restrictions.ng_casts.map(item => item.name).join('、') }}
+            </div>
+            <div v-else-if="customerContext.restrictions.individual_cast_ng_target_missing" class="small mb-1">
+              個別NGの対象セラピストが未設定です。顧客詳細を確認してください。
+            </div>
+            <AttentionMemo :text="customerContext.attention_memo" />
+            <div v-if="customerContext.staff_memo" class="customer-attention-panel__memo">{{ customerContext.staff_memo }}</div>
+          </div>
+
           <div class="card mb-3">
             <div class="card-body p-0">
               <table class="table mb-0">
@@ -603,15 +666,46 @@ async function saveRecipientCustomerLink() {
                       <div v-if="contactPhoneLoading" class="small text-muted">電話番号を読み込み中…</div>
                       <div v-else-if="contactPhoneError" class="small text-danger">{{ contactPhoneError }}</div>
                       <div v-else class="mt-1">{{ contactPhone || '未登録' }}</div>
+                      <div v-if="order.customer" class="mt-1">
+                        <router-link :to="`/op/customers/${order.customer}`" class="small text-decoration-none d-inline-flex align-items-center gap-1">
+                          顧客詳細・利用履歴を見る <i class="ti ti-chevron-right" aria-hidden="true"></i>
+                        </router-link>
+                      </div>
                     </td>
                   </tr>
                   <tr>
                     <th>ご利用者</th>
-                    <td>{{ order.service_recipient_name || '本人' }}</td>
+                    <td>
+                      <div>{{ order.service_recipient_name || '本人' }}</div>
+                      <div v-if="order.service_recipient_customer && Number(order.service_recipient_customer) !== Number(order.customer)" class="mt-1">
+                        <router-link :to="`/op/customers/${order.service_recipient_customer}`" class="small text-decoration-none d-inline-flex align-items-center gap-1">
+                          実利用者の詳細・利用履歴を見る <i class="ti ti-chevron-right" aria-hidden="true"></i>
+                        </router-link>
+                      </div>
+                    </td>
                   </tr>
                   <tr>
                     <th>キャスト</th>
-                    <td>{{ order.cast_name }}</td>
+                    <td>
+                      <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span>{{ order.cast_name }}</span>
+                        <template v-if="!order.is_free_pending && order.cast">
+                          <span v-if="customerContextLoading" class="small text-muted">利用履歴を確認中…</span>
+                          <template v-else-if="customerContext">
+                            <span v-if="isOrderCastNg" class="cast-usage-pill cast-usage-pill--ng">個別NG</span>
+                            <template v-if="orderCastHistory">
+                              <span class="cast-usage-pill cast-usage-pill--used">{{ order.status === 'DONE' ? `過去の利用 ${orderCastHistory.visit_count}回` : `利用 ${orderCastHistory.visit_count}回` }}</span>
+                              <span
+                                v-for="label in orderCastHistory.nomination_labels || []"
+                                :key="label"
+                                class="cast-usage-pill cast-usage-pill--nomination"
+                              >{{ label }}</span>
+                            </template>
+                            <span v-else class="cast-usage-pill cast-usage-pill--none">{{ order.status === 'DONE' ? '過去の利用なし' : '利用なし' }}</span>
+                          </template>
+                        </template>
+                      </div>
+                    </td>
                   </tr>
                   <tr>
                     <th>ルーム</th>
@@ -1033,6 +1127,35 @@ async function saveRecipientCustomerLink() {
   border-color: #cbd5e1;
   background: #f8fafc;
 }
+.customer-attention-panel {
+  padding: 0.9rem 1rem;
+  border: 2px solid #dc3545;
+  border-radius: 12px;
+  background: #fff5f5;
+  color: #5e1f27;
+}
+.customer-attention-panel__title {
+  margin-bottom: 0.5rem;
+  font-weight: 800;
+}
+.customer-attention-panel__memo {
+  white-space: pre-wrap;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.cast-usage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.cast-usage-pill--used { background: #f7a928; color: #3f2a00; }
+.cast-usage-pill--nomination { background: #ffead0; color: #8a4b00; }
+.cast-usage-pill--ng { background: #dc3545; color: #fff; }
+.cast-usage-pill--none { background: #e2e8f0; color: #475569; font-weight: 600; }
 .timeline-display-card__select {
   width: min(100%, 210px);
   flex: 0 0 auto;

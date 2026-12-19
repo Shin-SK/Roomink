@@ -195,3 +195,28 @@ class CustomerReservationContextTest(TestCase):
             CastCustomerMemo.objects.get(cast=self.cast, customer=keep).memo,
             "統合先メモ\n\n統合元メモ",
         )
+
+    def test_exclude_order_omits_target_completed_order_and_validates_id(self):
+        first = self.create_order(status=Order.Status.DONE, nomination="本指名")
+        second = self.create_order(status=Order.Status.DONE, nomination="写真指名")
+
+        excluded_second = self.client.get(
+            f"/api/customers/{self.customer.id}/reservation-context/?exclude_order={second.id}",
+        )
+        self.assertEqual(excluded_second.status_code, 200, excluded_second.data)
+        self.assertEqual(len(excluded_second.data["cast_history"]), 1)
+        self.assertEqual(excluded_second.data["cast_history"][0]["visit_count"], 1)
+        self.assertEqual(excluded_second.data["cast_history"][0]["nomination_labels"], ["本指名"])
+
+        second.delete()
+        excluded_only = self.client.get(
+            f"/api/customers/{self.customer.id}/reservation-context/?exclude_order={first.id}",
+        )
+        self.assertEqual(excluded_only.status_code, 200, excluded_only.data)
+        self.assertEqual(excluded_only.data["cast_history"], [])
+
+        invalid = self.client.get(
+            f"/api/customers/{self.customer.id}/reservation-context/?exclude_order=abc",
+        )
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.assertIn("exclude_order", invalid.data)

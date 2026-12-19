@@ -3,8 +3,9 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.mail import send_mail
+from django.db.models import Q
 
-from core.models import OperatorNotification
+from core.models import OperatorNotification, Order
 
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,31 @@ def send_public_booking_test_email(store, recipient):
     )
 
 
+def _cast_prior_usage_count(order) -> int:
+    if order.is_free_pending or not order.cast_id or not order.customer_id:
+        return 0
+    target_customer_id = order.service_recipient_customer_id or order.customer_id
+    return (
+        Order.objects.filter(
+            store_id=order.store_id,
+            cast_id=order.cast_id,
+            status=Order.Status.DONE,
+        )
+        .filter(Q(customer_id=target_customer_id) | Q(service_recipient_customer_id=target_customer_id))
+        .exclude(pk=order.pk)
+        .distinct()
+        .count()
+    )
+
+
+def _cast_booking_label(order) -> str:
+    if order.is_free_pending:
+        return "フリー・担当未定"
+    prior_count = _cast_prior_usage_count(order)
+    usage_label = f"利用 {prior_count}回" if prior_count > 0 else "利用なし"
+    return f"{order.cast.name}（{usage_label}）"
+
+
 def _public_booking_text(order):
     local_start = order.start.astimezone(ZoneInfo(order.store.timezone))
     local_end = order.end.astimezone(ZoneInfo(order.store.timezone))
@@ -39,11 +65,12 @@ def _public_booking_text(order):
     date_label = local_start.strftime("%Y年%m月%d日")
     time_label = f"{local_start:%H:%M}〜{local_end:%H:%M}"
     title = f"{'フリー予約の受付・担当選択待ち' if order.is_free_pending else 'Web予約の受付がきました'}（{local_start:%m/%d %H:%M}）"
+    cast_label = _cast_booking_label(order)
     message = (
-        f"{customer_name}様／{'フリー・担当未定' if order.is_free_pending else order.cast.name}／"
+        f"{customer_name}様／{cast_label}／"
         f"{order.course_name}／{date_label} {time_label}"
     )
-    return title, message, date_label, time_label, customer_name
+    return title, message, date_label, time_label, customer_name, cast_label
 
 
 def notify_public_booking_created(order):
@@ -51,7 +78,7 @@ def notify_public_booking_created(order):
 
     メール配送の障害で予約そのものを失敗させない。アプリ内通知は必ず先に保存する。
     """
-    title, message, date_label, time_label, customer_name = _public_booking_text(order)
+    title, message, date_label, time_label, customer_name, cast_label = _public_booking_text(order)
     notification = OperatorNotification.objects.create(
         store=order.store,
         kind=OperatorNotification.Kind.PUBLIC_BOOKING,
@@ -73,7 +100,7 @@ def notify_public_booking_created(order):
         "",
         f"日時：{date_label} {time_label}",
         f"お客様：{customer_name}様",
-        f"担当：{'フリー・担当未定。スタッフが担当を選択してから確定してください。' if order.is_free_pending else order.cast.name}",
+        f"担当：{'フリー・担当未定。スタッフが担当を選択してから確定してください。' if order.is_free_pending else cast_label}",
         f"コース：{order.course_name}",
     ]
     if schedule_url:
