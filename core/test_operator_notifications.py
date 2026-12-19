@@ -1,13 +1,23 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.models import (
+    Cast,
+    Course,
+    Customer,
     OperatorNotification,
     OperatorNotificationReadReceipt,
+    Order,
+    Room,
     Store,
     UserProfile,
 )
+from core.services.operator_notifications import notify_public_booking_created
 
 
 User = get_user_model()
@@ -96,3 +106,77 @@ class OperatorNotificationApiTest(TestCase):
         response = self.client_for(self.cast_user).get("/api/op/notifications/")
 
         self.assertEqual(response.status_code, 403, response.data)
+
+    def test_public_booking_notification_includes_cast_usage_count_or_none(self):
+        self.store.public_booking_notification_email = "booking@example.com"
+        self.store.save(update_fields=["public_booking_notification_email"])
+        cast = Cast.objects.create(store=self.store, name="しおん")
+        free_queue = Cast.objects.create(store=self.store, name="フリー受付", is_booking_queue=True)
+        room = Room.objects.create(store=self.store, name="101")
+        course = Course.objects.create(store=self.store, name="スタンダード90分", duration=90, price=18000)
+        customer = Customer.objects.create(store=self.store, phone="09011112222", display_name="タカハシ")
+        start = timezone.now() + timedelta(days=1)
+
+        first_booking = Order.objects.create(
+            store=self.store,
+            cast=cast,
+            room=room,
+            customer=customer,
+            course=course,
+            course_name=course.name,
+            course_price=course.price,
+            total_price=course.price,
+            start=start,
+            end=start + timedelta(minutes=90),
+            status=Order.Status.REQUESTED,
+        )
+        first_note = notify_public_booking_created(first_booking)
+        self.assertIn("しおん（利用なし）", first_note.message)
+        self.assertIn("担当：しおん（利用なし）", mail.outbox[-1].body)
+
+        Order.objects.create(
+            store=self.store,
+            cast=cast,
+            room=room,
+            customer=customer,
+            course=course,
+            course_name=course.name,
+            course_price=course.price,
+            total_price=course.price,
+            start=start - timedelta(days=10),
+            end=start - timedelta(days=10) + timedelta(minutes=90),
+            status=Order.Status.DONE,
+        )
+        repeat_booking = Order.objects.create(
+            store=self.store,
+            cast=cast,
+            room=room,
+            customer=customer,
+            course=course,
+            course_name=course.name,
+            course_price=course.price,
+            total_price=course.price,
+            start=start + timedelta(days=2),
+            end=start + timedelta(days=2, minutes=90),
+            status=Order.Status.REQUESTED,
+        )
+        repeat_note = notify_public_booking_created(repeat_booking)
+        self.assertIn("しおん（利用 1回）", repeat_note.message)
+        self.assertIn("担当：しおん（利用 1回）", mail.outbox[-1].body)
+
+        free_booking = Order.objects.create(
+            store=self.store,
+            cast=free_queue,
+            room=None,
+            is_free_pending=True,
+            customer=customer,
+            course=course,
+            course_name=course.name,
+            course_price=course.price,
+            total_price=course.price,
+            start=start + timedelta(days=3),
+            end=start + timedelta(days=3, minutes=90),
+            status=Order.Status.CANCELLED,
+        )
+        free_note = notify_public_booking_created(free_booking)
+        self.assertIn("フリー・担当未定", free_note.message)

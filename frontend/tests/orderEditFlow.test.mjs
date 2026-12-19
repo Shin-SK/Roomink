@@ -450,3 +450,115 @@ test('quick payment changes restore the displayed method on conflict and can loa
     unmount()
   }
 })
+
+test('reservation edit form loads cast usage history and restrictions excluding the edited order', async () => {
+  const contextCalls = []
+  const order = {
+    ...initial,
+    id: 42,
+    status: 'REQUESTED',
+    customer: 10,
+    service_recipient_customer: 25,
+    cast: 2,
+    cast_name: 'しおん',
+  }
+  const api = {
+    getReceptionStaffs: async () => ({ staffs: [] }), getCustomers: async () => [{ id: 10, display_name: 'タカハシ' }],
+    getCasts: async () => [{ id: 2, name: 'しおん' }, { id: 3, name: 'ふうか' }],
+    getCourses: async () => [{ id: 1, duration: 90, price: 18000 }], getOptions: async () => [],
+    getExtensions: async () => [], getNominationFees: async () => [], getMedia: async () => [],
+    getDiscounts: async () => [], getPaymentFeeSettings: async () => ({}),
+    getSchedule: async () => ({ casts: [{ id: 2, shifts: [{}] }, { id: 3, shifts: [{}] }] }),
+    getCustomerReservationContext: async (id, options) => {
+      contextCalls.push({ id, options })
+      return {
+        customer_id: id,
+        staff_memo: '玄関前で連絡希望',
+        attention_memo: '',
+        restrictions: {
+          store_ng: false,
+          individual_cast_ng: true,
+          online_booking_ng: false,
+          ng_casts: [{ id: 3, name: 'ふうか' }],
+        },
+        cast_history: [{ cast_id: 2, visit_count: 1, nomination_labels: ['本指名料'] }],
+      }
+    },
+  }
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+  const { state, unmount } = await mountSource('../src/components/OrderForm.vue', {
+    mode: 'edit', initialOrder: order, orderId: 42, apiClient: api,
+  })
+  try {
+    await flush()
+    assert.deepEqual(contextCalls.at(-1), { id: 25, options: { excludeOrderId: 42 } })
+    assert.deepEqual(state.selectedCastHistory, { cast_id: 2, visit_count: 1, nomination_labels: ['本指名料'] })
+    assert.equal(state.selectedCastIsNg, false)
+    assert.equal(state.hasCustomerAttention, true)
+    assert.equal(state.isCustomerNgForCast({ id: 3 }), true)
+    state.form.cast = 3
+    await nextTick()
+    assert.equal(state.selectedCastHistory, null)
+    assert.equal(state.selectedCastIsNg, true)
+  } finally {
+    unmount()
+  }
+})
+
+test('order detail confirmation screen loads cast usage context and tracks recipient customer', async () => {
+  const contextCalls = []
+  globalThis.__detailContextApi = {
+    getOrder: async () => ({
+      ...initial,
+      id: 77,
+      status: 'REQUESTED',
+      customer: 10,
+      cast: 2,
+      cast_name: 'しおん',
+      is_free_pending: false,
+    }),
+    getCustomer: async () => ({ phone: '090-0000-0010' }),
+    getPaymentFeeSettings: async () => ({}),
+    getOrderSmsLogs: async () => [],
+    getCustomerReservationContext: async (id, options) => {
+      contextCalls.push({ id, options })
+      return id === 88
+        ? {
+          customer_id: 88,
+          staff_memo: '',
+          attention_memo: '',
+          restrictions: { store_ng: false, individual_cast_ng: false, online_booking_ng: false, ng_casts: [] },
+          cast_history: [],
+        }
+        : {
+          customer_id: 10,
+          staff_memo: 'リピーター様',
+          attention_memo: '',
+          restrictions: { store_ng: false, individual_cast_ng: false, online_booking_ng: false, ng_casts: [] },
+          cast_history: [{ cast_id: 2, visit_count: 1, nomination_labels: ['本指名料'] }],
+        }
+    },
+  }
+  const transform = code => code
+    .replace(/import \{ useRouter \} from [^\n]+/, 'const useRouter = () => ({})')
+    .replace(/import LayoutOperator from [^\n]+/, 'const LayoutOperator = {}')
+    .replace(/import OrderForm from [^\n]+/, 'const OrderForm = {}')
+    .replace(/import \{ api \} from [^\n]+/, 'const api = globalThis.__detailContextApi')
+    .replace(/import \{ getAuthRole \} from [^\n]+/, 'const getAuthRole = () => "staff"')
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+  const { state, unmount } = await mountSource('../src/pages/op/OrderDetail.vue', { id: 77 }, transform)
+  try {
+    await flush()
+    assert.deepEqual(contextCalls[0], { id: 10, options: { excludeOrderId: 77 } })
+    assert.deepEqual(state.orderCastHistory, { cast_id: 2, visit_count: 1, nomination_labels: ['本指名料'] })
+    assert.equal(state.hasCustomerAttention, true)
+    state.order = { ...state.order, service_recipient_customer: 88 }
+    await flush()
+    assert.deepEqual(contextCalls[1], { id: 88, options: { excludeOrderId: 77 } })
+    assert.equal(state.orderCastHistory, null)
+    assert.equal(state.hasCustomerAttention, false)
+  } finally {
+    delete globalThis.__detailContextApi
+    unmount()
+  }
+})

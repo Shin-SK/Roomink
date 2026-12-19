@@ -130,6 +130,11 @@ async function listRequest(method, path) {
   return data
 }
 
+function reservationContextPath(id, { excludeOrderId } = {}) {
+  const query = excludeOrderId ? `?exclude_order=${encodeURIComponent(excludeOrderId)}` : ''
+  return `/customers/${id}/reservation-context/${query}`
+}
+
 // A separate immutable client for each open call. Never mutates the dashboard's
 // selection; the server resolves the store from the persisted call on every request.
 export function callApi(callId) {
@@ -149,7 +154,7 @@ export function callApi(callId) {
     getPaymentFeeSettings: () => send('GET', '/op/payment-fee-settings/'),
     getSchedule: (date) => send('GET', `/op/schedule/?date=${encodeURIComponent(date)}`),
     getCustomer: (id) => send('GET', `/customers/${id}/`),
-    getCustomerReservationContext: (id) => send('GET', `/customers/${id}/reservation-context/`),
+    getCustomerReservationContext: (id, options) => send('GET', reservationContextPath(id, options)),
     searchCustomerByPhone: (phone) => list(`/customers/?phone=${encodeURIComponent(phone)}`),
     searchCustomers: (query) => list(`/customers/?search=${encodeURIComponent(query)}`),
     createCustomer: (body) => send('POST', '/customers/', body),
@@ -277,7 +282,7 @@ export const api = {
   getCustomers: (params = '') => listRequest('GET', `/customers/${params ? '?' + params : '?limit=1000'}`),
   getCustomersPage: (params = '') => request('GET', `/customers/?${params}`),
   getCustomer: (id) => request('GET', `/customers/${id}/`),
-  getCustomerReservationContext: (id) => request('GET', `/customers/${id}/reservation-context/`),
+  getCustomerReservationContext: (id, options) => request('GET', reservationContextPath(id, options)),
   createCustomer: (body) => request('POST', '/customers/', body),
   updateCustomer: (id, body) => request('PATCH', `/customers/${id}/`, body),
   getCustomerInvitation: (id) => request('GET', `/op/customers/${id}/invitation/`),
