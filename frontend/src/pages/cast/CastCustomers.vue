@@ -144,7 +144,7 @@ onMounted(loadCustomers)
 .customer-card { width: 100%; border-color: #dfe7e4; color: inherit; }
 .customer-card:hover { border-color: #2a9d8f; background: #fbfffd; }
 .memo-preview { white-space: pre-wrap; color: #55635f; font-size: .85rem; line-height: 1.5; }
-.detail-backdrop { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(20, 31, 28, .42); }
+.detail-backdrop { position: fixed; inset: var(--staging-banner-height, 0px) 0 0 0; z-index: 1100; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(20, 31, 28, .42); }
 .detail-panel { width: min(620px, 100%); max-height: 88vh; overflow-y: auto; padding: 22px; border-radius: 20px 20px 12px 12px; background: #fff; box-shadow: 0 16px 50px rgba(0, 0, 0, .18); }
 .history-row { padding: 12px 0; border-top: 1px solid #e8eeec; }
 @media (min-width: 768px) { .detail-backdrop { align-items: center; } .detail-panel { border-radius: 20px; } }

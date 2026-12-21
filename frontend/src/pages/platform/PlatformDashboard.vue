@@ -187,7 +187,7 @@ onBeforeUnmount(() => mediaQuery?.removeEventListener('change', syncViewport))
 
 <style scoped>
 .platform-page { min-height: 100dvh; background: #f5f8f7; color: #22312e; }
-.platform-header { min-height: 72px; padding: 14px clamp(18px, 4vw, 48px); display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #fff; border-bottom: 1px solid #dce6e3; position: sticky; top: 0; z-index: 10; }
+.platform-header { min-height: 72px; padding: 14px clamp(18px, 4vw, 48px); display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #fff; border-bottom: 1px solid #dce6e3; position: sticky; top: var(--staging-banner-height, 0px); z-index: 10; }
 .platform-logo { height: 42px; max-width: 180px; }
 .platform-header__actions { display: flex; gap: 8px; }
 .platform-main { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 38px 0 72px; }

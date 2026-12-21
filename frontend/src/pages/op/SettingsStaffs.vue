@@ -394,7 +394,7 @@ const roleLabel = (role) => role === 'manager' ? 'マネージャー' : 'スタ�
 
 .avatar-menu-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--staging-banner-height, 0px) 0 0 0;
   background: rgba(0,0,0,0.3);
   z-index: 1060;
   display: flex;

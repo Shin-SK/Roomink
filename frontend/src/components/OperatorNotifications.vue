@@ -376,7 +376,7 @@ onBeforeUnmount(() => {
   z-index: 1080;
   position: fixed;
   right: 22px;
-  top: 72px;
+  top: calc(72px + var(--staging-banner-height, 0px));
   width: min(420px, calc(100vw - 24px));
   padding: 14px;
   border: 1px solid #b9e5da;
@@ -397,13 +397,13 @@ onBeforeUnmount(() => {
 @media (max-width: 991.98px) {
   .operator-notifications__panel {
     position: fixed;
-    top: calc(var(--rk-header-height) + 8px);
+    top: calc(var(--rk-header-height) + var(--staging-banner-height, 0px) + 8px);
     right: auto;
     left: 50%;
     width: min(552px, calc(100vw - 28px));
-    max-height: calc(100dvh - var(--rk-header-height) - 104px);
+    max-height: calc(100dvh - var(--rk-header-height) - var(--staging-banner-height, 0px) - 104px);
     transform: translateX(-50%);
   }
-  .operator-booking-toast { top: 64px; right: 12px; }
+  .operator-booking-toast { top: calc(64px + var(--staging-banner-height, 0px)); right: 12px; }
 }
 </style>

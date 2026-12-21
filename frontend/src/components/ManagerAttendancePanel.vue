@@ -153,7 +153,7 @@ watch(() => props.date, () => { editing.value = null; shifts.value = []; page.va
 .attendance__footer div { display:flex; align-items:center; gap:15px; margin-right:70px; }
 .attendance__footer button { background:white; border:1px solid var(--rk-border); border-radius:6px; width:28px; height:28px; color:var(--rk-text); }
 .attendance__footer button:disabled { opacity:.3; }
-.attendance-drawer { position:fixed; inset:0; z-index:1060; background:#132c2440; display:flex; justify-content:flex-end; }
+.attendance-drawer { position:fixed; inset:var(--staging-banner-height, 0px) 0 0 0; z-index:1060; background:#132c2440; display:flex; justify-content:flex-end; }
 .attendance-drawer__panel { width:440px; max-width:100%; background:var(--rk-card-bg); display:flex; flex-direction:column; box-shadow:-8px 0 40px #153d2414; }
 .attendance-drawer__panel > header { display:flex; justify-content:space-between; align-items:center; padding:24px; border-bottom:1px solid var(--rk-border); }
 .attendance-drawer__panel > header small { color:var(--rk-muted); font-size:.75rem; }

@@ -1313,7 +1313,7 @@ function formatMonthDay(dateStr) {
 .ca-info-panel { min-height: 140px; }
 .line-modal-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--staging-banner-height, 0px) 0 0 0;
   z-index: 9999;
   background: rgba(0, 0, 0, 0.5);
   display: flex;
@@ -1338,8 +1338,8 @@ function formatMonthDay(dateStr) {
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  max-height: calc(100vh - 32px);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100vh - 32px - var(--staging-banner-height, 0px));
+  max-height: calc(100dvh - 32px - var(--staging-banner-height, 0px));
   overflow: hidden;
   animation: checkoutModalIn 0.2s ease-out;
 }
@@ -1462,7 +1462,7 @@ function formatMonthDay(dateStr) {
 }
 .note-image-close {
   position: fixed;
-  top: 18px;
+  top: calc(18px + var(--staging-banner-height, 0px));
   right: 18px;
   width: 42px;
   height: 42px;

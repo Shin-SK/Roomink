@@ -493,13 +493,13 @@ function formatDateTime(s) {
 
 @media (max-width: 575.98px) {
   .weekly-shift-modal-dialog {
-    height: 100dvh;
+    height: calc(100dvh - var(--staging-banner-height, 0px));
     margin: 0;
   }
 
   .weekly-shift-modal-content {
-    height: 100dvh;
-    max-height: 100dvh;
+    height: calc(100dvh - var(--staging-banner-height, 0px));
+    max-height: calc(100dvh - var(--staging-banner-height, 0px));
     border: 0;
     border-radius: 0;
   }

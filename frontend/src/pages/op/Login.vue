@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { api } from '../../api.js'
 import { resetAuthCache } from '../../router.js'
+import { safeInternalNext } from '../../utils/safeInternalNext.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -23,7 +24,7 @@ onMounted(async () => {
   try { await api.csrf() } catch { /* ignore */ }
   try {
     const me = await api.me()
-    router.replace(route.query.next || homeForRole(me.role))
+    router.replace(safeInternalNext(route.query.next, homeForRole(me.role)))
   } catch {
     // 未ログイン — そのまま表示
   }
@@ -36,7 +37,7 @@ async function onSubmit() {
     await api.login(username.value, password.value)
     resetAuthCache()
     const me = await api.me()
-    router.push(route.query.next || homeForRole(me.role))
+    router.push(safeInternalNext(route.query.next, homeForRole(me.role)))
   } catch (e) {
     error.value = e.message || 'ログインに失敗しました'
   } finally {
