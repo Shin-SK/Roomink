@@ -178,7 +178,7 @@ function showDetail(id) {
 }
 const scroller = ref(null)
 async function savedAdjustment() {
-  const { scrollTop, scrollLeft } = scroller.value
+  const { scrollTop, scrollLeft } = scroller.value || {}
   editing.value = null
   await fetchSettlement()
   await nextTick()
@@ -211,7 +211,7 @@ function formatDt(iso) {
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
 
     <div class="card mb-4">
-      <div class="card-header d-flex align-items-center justify-content-between">
+      <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-1 text-nowrap">
         <span>
           <i class="ti ti-calculator"></i> 日給一覧
           <span v-if="settlementStatus === 'LOCKED'" class="badge bg-success ms-2">確定済</span>
@@ -277,7 +277,7 @@ function formatDt(iso) {
         <template v-else>
           <div class="tools">
             <input type="search" class="form-control form-control-sm" v-model="search" aria-label="名前で検索" placeholder="名前で検索">
-            <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足']]" :key="key"
+            <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足'],['waiting','確認待ち']]" :key="key"
               class="btn btn-sm" :class="filter === key ? 'btn-primary' : 'btn-outline-secondary'"
               :aria-pressed="filter === key" @click="filter = key">{{ label }} {{ people.filter(p => !key || p[key]).length }}</button>
             <span role="status">{{ visible.length }} / {{ people.length }}人</span>
@@ -370,7 +370,7 @@ function formatDt(iso) {
 <style scoped>
 .tools { display:flex; gap:.45rem; align-items:center; flex-wrap:wrap; font-size:.82rem; margin-bottom:.5rem; }
 .tools input,.tools select { width: 12rem; max-width:100%; }
-.list-scroll { max-height: max(45vh, calc(100dvh - 315px)); overflow:auto; border:1px solid #dae3eb; border-radius:.55rem; }
+.list-scroll { max-height: max(45vh, calc(100dvh - 275px)); overflow:auto; border:1px solid #dae3eb; border-radius:.55rem; }
 .daily { width:100%; font-size:.82rem; font-variant-numeric:tabular-nums; border-collapse:separate; border-spacing:0; }
 .daily :is(td,th) { white-space:nowrap; text-align:right; padding:0 .55rem; height:30px; border-bottom:1px solid #e6ecf0; }
 .daily th { background:#f1f5fa; position:sticky; top:0; z-index:2; height:36px; }
@@ -387,9 +387,13 @@ function formatDt(iso) {
 dialog { border:none; border-radius:1rem; padding:1.2rem; width:min(45rem,95vw); color:inherit; overflow-wrap:anywhere; }
 dialog::backdrop { background:#16293e73; }
 @media(max-width: 767px) {
+  .card-header { padding:.6rem; }
+  .card-header .btn { padding:.35rem .45rem; font-size:.78rem; }
   .daily .person { max-width:6rem; }
+  .list-scroll { max-height: max(45vh, calc(100dvh - 380px)); }
   .daily button { min-height:42px; }
   .tools input { width:100%; }
+  .tools .btn { padding:.4rem; font-size:.76rem; }
   .daily :is(th,td) { padding:0 .4rem; }
   .card-body { padding: .75rem; }
 }

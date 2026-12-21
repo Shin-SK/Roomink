@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { settlementList, selectPeople } from '../src/settlementList.js'
 
+test('routine accounting queue does not flood exception filter', () => {
+  const cast = { cast_id: 1, cast_name: '確認対象' }
+  const [p] = settlementList({ accounting: [cast] })
+  assert.equal(p.waiting, true)
+  assert.equal(p.review, false)
+  assert.equal(p.status, '確認待ち')
+})
 test('merge by id, preserve unknown amounts and include ledger-only people', () => {
   const cast = { cast_id: 1, cast_name: '同名' }
   const people = settlementList({
