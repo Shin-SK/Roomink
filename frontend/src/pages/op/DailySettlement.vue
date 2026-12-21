@@ -1,8 +1,10 @@
 <script setup>
+import { settlementList, selectPeople } from '../../settlementList.js'
+import DailyAdjustment from '../../components/DailyAdjustment.vue'
 import SettlementForecast from '../../components/SettlementForecast.vue'
 import { canSettle, settlementDate } from '../../router.js'
 import { settlementStoreShare } from '../../settlementDisplay.js'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import LayoutOperator from '../../components/LayoutOperator.vue'
 import EnvelopeReceiptCell from '../../components/EnvelopeReceiptCell.vue'
@@ -37,6 +39,7 @@ const availableAccountingCasts = computed(() => {
 })
 function addAccountingCast() {
   if (accountingCast.value) addedAccountingIds.value.push(Number(accountingCast.value))
+  showDetail(Number(accountingCast.value))
   accountingCast.value = ''
 }
 async function refreshAccounting() {
@@ -71,6 +74,8 @@ async function fetchSettlement() {
   loading.value = true
   error.value = ''
   try {
+    adjustments.value = []
+    rows.value = []
     forecasts.value = []
     envelopeRows.value = []
     accountingRows.value = []
@@ -79,6 +84,7 @@ async function fetchSettlement() {
     accountingCast.value = ''
     const [data, envelopes, accounting] = await Promise.all([api.getDailySettlement(selectedDate.value), api.getEnvelopeReceipts(selectedDate.value), api.getCastAccounting(selectedDate.value)])
     if (number !== fetchNumber) return
+    adjustments.value = data.open_adjustments || []
     forecasts.value = data.forecasts || []
     envelopeRows.value = envelopes.rows || []
     accountingRows.value = accounting.rows || []
@@ -142,7 +148,52 @@ watch(() => route.query.date, date => {
   if (/^\d{4}-\d{2}-\d{2}$/.test(date || '') && date !== selectedDate.value) selectedDate.value = date
 })
 
+const adjustments = ref([])
+const editing = ref(null)
+const detail = ref(null)
+const detailDialog = ref(null)
+const search = ref('')
+const filter = ref('')
+const sort = ref('name')
+const direction = ref(1)
+const columns = computed(() => [
+  ['name', 'キャスト'], ['status', '状況'],
+  ...(canSettle('adjust') ? [['adjustment', '調整金']] : []),
+  ...(forecasts.value.length ? [['deposit', '投函'], ['take', '持ち帰り'], ['shortage', '受取不足'], ['cash', '現金預り']] : []),
+  ['sales', '売上'], ['pay', '報酬'], ['share', '店落ち'], ['net', '当日差引']
+])
+const people = computed(() => settlementList({
+  actual: rows.value, estimate: forecasts.value, accounting: accountingCards.value,
+  entry: accountingRows.value, envelope: envelopeRows.value, adjustments: adjustments.value
+}))
+const visible = computed(() => selectPeople(people.value, search.value, filter.value, sort.value, direction.value))
+const active = computed(() => people.value.find(p => p.id === detail.value))
+function orderBy(key) {
+  direction.value = sort.value === key ? -direction.value : ['name', 'status', 'shortage'].includes(key) ? 1 : -1
+  sort.value = key
+}
+function showDetail(id) {
+  detail.value = id
+  detailDialog.value.showModal()
+}
+const scroller = ref(null)
+async function savedAdjustment() {
+  const { scrollTop, scrollLeft } = scroller.value
+  editing.value = null
+  await fetchSettlement()
+  await nextTick()
+  scroller.value?.scrollTo(scrollLeft, scrollTop)
+}
+watch(selectedDate, () => {
+  detail.value = editing.value = null
+  detailDialog.value?.close()
+  search.value = filter.value = ''
+  sort.value = 'name'
+  direction.value = 1
+})
+
 function yen(n) {
+  if (n == null) return '—'
   return `¥${Number(n || 0).toLocaleString()}`
 }
 
@@ -195,7 +246,7 @@ function formatDt(iso) {
       </div>
       <div class="card-body">
         <!-- Date -->
-        <div class="row mb-3">
+        <div class="row mb-2">
           <div class="col-md-4">
             <input v-model="selectedDate" type="date" class="form-control" />
           </div>
@@ -206,14 +257,6 @@ function formatDt(iso) {
             </small>
           </div>
         </div>
-        <section v-if="forecasts.length" class="mb-4">
-          <h6 class="fw-bold">予約から見た精算見込み</h6>
-          <div class="row row-cols-1 row-cols-xl-2">
-            <div v-for="estimate in forecasts" :key="estimate.cast_id" class="col">
-              <SettlementForecast :row="estimate" :date="selectedDate" operator />
-            </div>
-          </div>
-        </section>
         <div v-if="canSettle('manage') && settlementStatus === 'LOCKED'" class="mb-3">
           <label class="form-label small fw-bold" for="settlement-unlock-reason">ロック解除理由</label>
           <textarea
@@ -231,124 +274,87 @@ function formatDt(iso) {
           <div class="spinner-border text-primary"></div>
         </div>
 
-        <div v-else-if="!rows.length" class="text-muted text-center py-3">
-          この日の勤務・売上の明細はありません
-        </div>
-
-        <div v-if="!loading && accountingMode" class="mb-4">
-          <h6 class="fw-bold">後日の経理確認</h6>
-          <p class="small text-muted">回収金が届いてから、確認できた実額と内容を記録してください。当日の金額入力は不要です。前回分はLINEで相談し、下の当日計算には自動で加算しません。ルーム残金も別の記録です。</p>
-          <p class="small text-muted">未受取残額は、選択した日付時点の確認記録です。現在の残額を記録するときは今日の日付を選んでください。勤務がないキャストも選べます。</p>
-          <div v-if="availableAccountingCasts.length" class="d-flex flex-wrap align-items-end gap-2 mb-3">
-            <div><label for="accounting-add-cast" class="form-label small">当日の売上がないキャストを確認</label><select id="accounting-add-cast" v-model="accountingCast" class="form-select"><option value="">キャストを選択</option><option v-for="cast in availableAccountingCasts" :key="cast.cast_id" :value="cast.cast_id">{{ cast.cast_name }}</option></select></div>
-            <button type="button" class="btn btn-outline-primary" :disabled="!accountingCast" @click="addAccountingCast">確認欄を表示</button>
+        <template v-else>
+          <div class="tools">
+            <input type="search" class="form-control form-control-sm" v-model="search" aria-label="名前で検索" placeholder="名前で検索">
+            <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足']]" :key="key"
+              class="btn btn-sm" :class="filter === key ? 'btn-primary' : 'btn-outline-secondary'"
+              :aria-pressed="filter === key" @click="filter = key">{{ label }} {{ people.filter(p => !key || p[key]).length }}</button>
+            <span role="status">{{ visible.length }} / {{ people.length }}人</span>
           </div>
-          <CastAccountingCard :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" v-for="row in accountingCards" :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate" :entry="accountingRows.find(item => item.cast_id === row.cast_id)" @saved="refreshAccounting" />
-        </div>
-
-        <div v-if="!loading && rows.some(row => row.receivable_amount !== undefined)" class="mb-4">
-          <h6 class="fw-bold mb-2">前回の残りを含めた受け取り状況</h6>
-          <p class="small text-muted">下の「当日分だけの計算」とは別に、前回からの未受取と実際の受取額を確認できます。{{ settlementStatus === 'LOCKED' ? 'この日を確定した時点の記録です。' : '' }}</p>
-          <SettlementHandover :allow-confirm="canSettle('confirm', selectedDate)" v-for="row in rows.filter(row => row.receivable_amount !== undefined)"
-            :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate"
-            :locked="settlementStatus === 'LOCKED'" @saved="fetchSettlement" />
-        </div>
-
-        <div v-if="!loading && rows.some(row => row.compensation !== undefined)" class="mb-4">
-          <h6 class="fw-bold mb-2">売上配分</h6>
-          <div class="row g-2 mb-2">
-            <div class="col-4"><div class="bg-light rounded p-2 text-center"><div class="small text-muted">売上</div><strong>{{ yen(totals.total_sales) }}</strong></div></div>
-            <div class="col-4"><div class="bg-light rounded p-2 text-center"><div class="small text-muted">報酬</div><strong class="text-primary">{{ yen(totals.compensation) }}</strong></div></div>
-            <div class="col-4"><div class="bg-light rounded p-2 text-center"><div class="small text-muted">店落ち</div><strong>{{ yen(settlementStoreShare(totals)) }}</strong></div></div>
+          <p class="small text-muted mb-2">名前で詳細を表示。<template v-if="canSettle('adjust')">調整金は選択日の未解消分。{{ canSettle('adjust', selectedDate) && settlementStatus === 'OPEN' ? '金額から編集できます。' : '閲覧のみです。' }}</template>
+            <template v-if="forecasts.length">投函・持ち帰り・受取不足・現金預りは予約分を含む見込み。決済未設定は「—」。</template>
+          </p>
+          <div v-if="visible.length" ref="scroller" class="list-scroll" tabindex="0" role="region" aria-label="日給一覧の明細表">
+            <table class="daily">
+              <thead>
+                <tr>
+                  <th v-for="[key,label] in columns" :key="key" :class="{estimate: ['deposit','take','shortage','cash'].includes(key)}"
+                    :aria-sort="sort === key ? (direction > 0 ? 'ascending' : 'descending') : 'none'">
+                    <button @click="orderBy(key)">{{ label }}{{ sort === key ? (direction > 0 ? '↑' : '↓') : '↕' }}</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="p in visible" :key="p.id">
+                  <td><button class="person" :title="p.name" @click="showDetail(p.id)">{{ p.name }} ›</button></td>
+                  <td :class="p.short ? 'text-danger' : p.review ? 'attention' : 'text-muted'">{{ p.status }}</td>
+                  <td v-if="canSettle('adjust')">
+                    <button v-if="canSettle('adjust', selectedDate) && settlementStatus === 'OPEN'" class="adjust"
+                      :aria-label="p.name + 'の調整金 ' + yen(p.adjustment)" @click="editing = p">{{ yen(p.adjustment) }}</button>
+                    <span v-else>{{ yen(p.adjustment) }}</span>
+                  </td>
+                  <td v-for="[key] in columns.slice(canSettle('adjust') ? 3 : 2)" :key="key"
+                    :class="{ estimate: ['deposit','take','shortage','cash'].includes(key), 'text-danger': p[key] < 0 }">{{ yen(p[key]) }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div v-for="row in rows" :key="'allocation-' + row.cast_id" class="d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom py-2 small">
-            <strong>{{ row.cast_name }}</strong>
-            <span>売上 {{ yen(row.total_sales) }}　報酬 <b class="text-primary">{{ yen(row.compensation) }}</b>　店落ち <b>{{ settlementStoreShare(row) == null ? '—' : yen(settlementStoreShare(row)) }}</b></span>
-            <span v-if="row.cash_settlement_amount != null">現金精算（当日分のみ） <b>{{ yen(row.cash_settlement_amount) }}</b>（正＝店へ残す／負＝店から支払う）</span>
+          <p v-else class="p-3 text-muted">{{ people.length ? '条件に合うキャストはいません' : 'この日の明細はありません' }}</p>
+          <div v-if="rows.length" class="tools mt-2">
+            <strong>全員の当日実績</strong>
+            <span>売上 {{ yen(totals.total_sales) }}</span><span>報酬 {{ yen(totals.compensation) }}</span>
+            <span>店落ち {{ yen(settlementStoreShare(totals)) }}</span><span>差引 {{ yen(totals.net_pay) }}</span>
           </div>
-          <div class="small text-muted mt-2">報酬＝バック額−固定雑費−当日雑費。店落ち＝売上−報酬。</div>
-        </div>
-        <div v-else-if="!loading && settlementStatus === 'LOCKED' && rows.length" class="alert alert-info small">この日は旧形式で確定されているため、売上配分は表示できません。</div>
-
-        <p v-if="!loading && rows.length" class="daily-settlement-scroll-hint d-md-none mb-2">
-          <i class="ti ti-arrows-left-right" aria-hidden="true"></i>
-          表は横にスクロールして確認できます
-        </p>
-        <div
-          v-if="!loading && rows.length"
-          class="table-responsive daily-settlement-table-wrap"
-          role="region"
-          aria-label="日給一覧の明細表"
-          tabindex="0"
-        >
-          <table class="table table-hover table-sm mb-0 daily-settlement-table">
-            <thead>
-              <tr>
-                <th>キャスト</th>
-                <th>出勤</th>
-                <th class="text-end">件数</th>
-                <th class="text-end">コース売上</th>
-                <th class="text-end">OP売上</th>
-                <th class="text-end">バック率</th>
-                <th class="text-end">バック額</th>
-                <th class="text-end">雑費</th>
-                <th class="text-end">ポイント</th>
-                <th class="text-end">現金件数</th>
-                <th class="text-end">現金預り</th>
-                <th class="text-end fw-bold">{{ rows.some(row => row.settlement_mode === 'DEFERRED') ? '当日分の差引（目安）' : '振込額（当日分のみ）' }}</th>
-                <th>{{ rows.some(row => row.settlement_mode === 'DEFERRED') ? '経理確認' : '封筒の受領確認' }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in rows" :key="r.cast_id">
-                <td>{{ r.cast_name }}</td>
-                <td class="text-muted" style="font-size: 0.8rem;">{{ r.shift }}</td>
-                <td class="text-end">{{ r.order_count }}</td>
-                <td class="text-end">{{ yen(r.course_sales) }}</td>
-                <td class="text-end">{{ yen(r.options_sales) }}</td>
-                <td class="text-end text-muted" style="font-size: 0.8rem;">
-                  コース {{ r.course_back_rate }}%
-                  <span class="badge bg-info ms-1" style="font-size: 0.6rem;">OP {{ r.option_back_rate ?? (r.option_fullback_enabled ? 100 : 0) }}%</span>
-                </td>
-                <td class="text-end">{{ yen(r.back_amount) }}</td>
-                <td class="text-end text-danger">{{ r.expense_total ? '-' + yen(r.expense_total) : '—' }}</td>
-                <td class="text-end" :class="r.point_total > 0 ? 'text-success' : r.point_total < 0 ? 'text-danger' : ''">
-                  {{ r.point_total ? (r.point_total > 0 ? '+' : '') + r.point_total : '—' }}
-                </td>
-                <td class="text-end">{{ r.cash_order_count || '—' }}</td>
-                <td class="text-end text-danger">{{ r.cash_sales_total ? '-' + yen(r.cash_sales_total) : '—' }}</td>
-                <td class="text-end fw-bold" :class="r.net_pay < 0 ? 'text-danger' : ''">
-                  {{ yen(r.net_pay) }}
-                  <div v-if="r.net_pay < 0" class="small fw-normal" style="font-size: 0.65rem;">{{ r.settlement_mode === 'DEFERRED' ? '店へ残す目安' : '手元残' }} {{ yen(-r.net_pay) }}</div>
-                  <div v-else-if="r.settlement_mode === 'DEFERRED' && r.net_pay > 0" class="small fw-normal" style="font-size: 0.65rem;">店舗から受け取る目安</div>
-                </td>
-                <td><span v-if="r.settlement_mode === 'DEFERRED'" class="small text-muted">上の経理確認で記録</span><EnvelopeReceiptCell v-else :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" :key="`${selectedDate}-${r.cast_id}`" :entry="envelopeRows.find(item => item.cast_id === r.cast_id)" @saved="refreshEnvelopes" /></td>
-              </tr>
-            </tbody>
-            <tfoot>
-              <tr class="table-light fw-bold">
-                <td colspan="3">合計</td>
-                <td class="text-end">{{ yen(totals.course_sales) }}</td>
-                <td class="text-end">{{ yen(totals.options_sales) }}</td>
-                <td></td>
-                <td class="text-end">{{ yen(totals.back_amount) }}</td>
-                <td class="text-end text-danger">{{ totals.expense_total ? '-' + yen(totals.expense_total) : '—' }}</td>
-                <td class="text-end" :class="totals.point_total > 0 ? 'text-success' : totals.point_total < 0 ? 'text-danger' : ''">
-                  {{ totals.point_total ? (totals.point_total > 0 ? '+' : '') + totals.point_total : '—' }}
-                </td>
-                <td class="text-end">{{ totals.cash_order_count || '—' }}</td>
-                <td class="text-end text-danger">{{ totals.cash_sales_total ? '-' + yen(totals.cash_sales_total) : '—' }}</td>
-                <td class="text-end" :class="totals.net_pay < 0 ? 'text-danger' : ''">{{ yen(totals.net_pay) }}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-
-        <div v-for="entry in envelopeRows.filter(item => !rows.some(row => row.cast_id === item.cast_id))" :key="`${selectedDate}-${entry.checkout}`" class="border rounded p-3 mt-3">
-          <h6>{{ entry.cast_name }}（日給明細にない提出）</h6>
-          <EnvelopeReceiptCell :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" :entry="entry" @saved="refreshEnvelopes" />
-        </div>
+          <details v-if="rows.length" class="small my-2">
+            <summary>全員の内訳</summary>
+            コース {{ yen(totals.course_sales) }} ／ OP {{ yen(totals.options_sales) }} ／ バック {{ yen(totals.back_amount) }} ／
+            雑費 {{ yen(totals.expense_total) }} ／ ポイント {{ totals.point_total }} ／ 現金 {{ totals.cash_order_count }}件 ／ 現金預り {{ yen(totals.cash_sales_total) }}
+          </details>
+          <div v-if="accountingMode && availableAccountingCasts.length" class="tools mt-3">
+            <label for="accounting-add-cast">当日の売上がないキャスト</label>
+            <select id="accounting-add-cast" v-model="accountingCast" class="form-select form-select-sm">
+              <option value="">キャストを選択</option>
+              <option v-for="cast in availableAccountingCasts" :key="cast.cast_id" :value="cast.cast_id">{{ cast.cast_name }}</option>
+            </select>
+            <button class="btn btn-sm btn-outline-primary" :disabled="!accountingCast" @click="addAccountingCast">確認欄を表示</button>
+          </div>
+        </template>
+        <DailyAdjustment v-if="editing" :person="editing" :date="selectedDate" @close="editing = null" @saved="savedAdjustment" />
+        <dialog ref="detailDialog" aria-label="日給の詳細" @close="detail = null">
+          <template v-if="active">
+            <div class="d-flex justify-content-between mb-3 align-items-center">
+              <strong>{{ active.name }} ／ {{ selectedDate }}</strong>
+              <button class="btn btn-sm btn-light" @click="detailDialog.close()">閉じる</button>
+            </div>
+            <SettlementForecast v-if="active.estimate" :row="active.estimate" :date="selectedDate" operator />
+            <div v-if="active.actual" class="small mb-3">
+              <strong>当日実績　{{ active.actual.shift }} ／ {{ active.actual.order_count }}件</strong>
+              <p>コース {{ yen(active.actual.course_sales) }}（{{ active.actual.course_back_rate }}%） ／ OP {{ yen(active.actual.options_sales) }}（{{ active.actual.option_back_rate ?? (active.actual.option_fullback_enabled ? 100 : 0) }}%）<br>
+              バック {{ yen(active.actual.back_amount) }} − 雑費 {{ yen(active.actual.expense_total) }} ＝ 報酬 {{ yen(active.pay) }}<br>
+              ポイント {{ active.actual.point_total }} ／ 現金 {{ active.actual.cash_order_count }}件 ／ 現金預り {{ yen(active.actual.cash_sales_total) }}<br>
+              当日差引 {{ yen(active.net) }} ／ 現金精算 {{ yen(active.actual.cash_settlement_amount) }}（正は店へ残す、負は店から支払う）</p>
+            </div>
+            <template v-if="active.accounting || active.entry">
+              <p class="small">後日の経理確認です。回収後に実額を記録してください。未受取残額は選択日時点の記録です。現在の残額は今日を選択してください。前回分はLINEで相談し、当日分には加算しません。ルーム残金も別の記録です。</p>
+              <CastAccountingCard :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" :row="active.accounting || active.entry" :entry="active.entry" :date="selectedDate" @saved="refreshAccounting" />
+            </template>
+            <SettlementHandover v-if="active.actual?.receivable_amount !== undefined" :row="active.actual" :date="selectedDate"
+              :allow-confirm="canSettle('confirm', selectedDate)" :locked="settlementStatus === 'LOCKED'" @saved="fetchSettlement" />
+            <EnvelopeReceiptCell v-if="active.envelope || (active.actual && active.actual.settlement_mode !== 'DEFERRED')"
+              :entry="active.envelope" :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" @saved="refreshEnvelopes" />
+          </template>
+        </dialog>
         <p v-if="envelopeRows.length" class="small text-muted mt-3">封筒の受領確認は給与・繰越・金庫残高を変更しません。過去日の封筒は、その営業日を選択して確認してください。</p>
 
         <div v-if="rows.length" class="mt-3 text-muted" style="font-size: 0.75rem;">
@@ -362,35 +368,29 @@ function formatDt(iso) {
 </template>
 
 <style scoped>
-.daily-settlement-table-wrap {
-  -webkit-overflow-scrolling: touch;
-}
-
-/*
- * モバイルでは12列の情報量を維持する。表を無理に縮めると日本語が一文字ずつ
- * 折り返されるため、横スクロールを明示して列の可読性を優先する。
- */
-.daily-settlement-table {
-  min-width: 1080px;
-}
-
-.daily-settlement-table :is(th, td) {
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-.daily-settlement-table th:first-child,
-.daily-settlement-table td:first-child {
-  min-width: 6.5rem;
-}
-
-.daily-settlement-table th:nth-child(2),
-.daily-settlement-table td:nth-child(2) {
-  min-width: 6rem;
-}
-
-.daily-settlement-scroll-hint {
-  color: var(--bs-secondary-color);
-  font-size: 0.8rem;
+.tools { display:flex; gap:.45rem; align-items:center; flex-wrap:wrap; font-size:.82rem; margin-bottom:.5rem; }
+.tools input,.tools select { width: 12rem; max-width:100%; }
+.list-scroll { max-height: max(45vh, calc(100dvh - 315px)); overflow:auto; border:1px solid #dae3eb; border-radius:.55rem; }
+.daily { width:100%; font-size:.82rem; font-variant-numeric:tabular-nums; border-collapse:separate; border-spacing:0; }
+.daily :is(td,th) { white-space:nowrap; text-align:right; padding:0 .55rem; height:30px; border-bottom:1px solid #e6ecf0; }
+.daily th { background:#f1f5fa; position:sticky; top:0; z-index:2; height:36px; }
+.daily :is(td,th):first-child { position:sticky; left:0; text-align:left; box-shadow:1px 0 #dde5ec; }
+.daily td:first-child { background:white; z-index:1; }
+.daily th:first-child { z-index:3; }
+.daily button { background:transparent; border:none; padding:0; color:inherit; min-height:29px; }
+.daily .person { display:block; max-width:9rem; text-overflow:ellipsis; overflow:hidden; font-weight:600; }
+.daily .adjust { color:#235ca3; text-decoration:underline dotted; text-underline-offset:3px; min-width:3rem; text-align:right; }
+.daily .attention { color:#925109; }
+.daily td.estimate { background:#f5fbf9; }
+.daily th.estimate { color:#176554; background:#def3ed; }
+.daily tr:hover td { background:#edf5ff; }
+dialog { border:none; border-radius:1rem; padding:1.2rem; width:min(45rem,95vw); color:inherit; overflow-wrap:anywhere; }
+dialog::backdrop { background:#16293e73; }
+@media(max-width: 767px) {
+  .daily .person { max-width:6rem; }
+  .daily button { min-height:42px; }
+  .tools input { width:100%; }
+  .daily :is(th,td) { padding:0 .4rem; }
+  .card-body { padding: .75rem; }
 }
 </style>

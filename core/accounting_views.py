@@ -3,6 +3,7 @@ import uuid
 from datetime import date
 
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiTypes
 from rest_framework.exceptions import ValidationError
@@ -47,7 +48,9 @@ class CastAccountingView(SettlementWriteLock, APIView):
     def get(self, request):
         store = get_user_store(request)
         day = self.day(request.query_params.get("date"))
-        records = CastAccountingConfirmation.objects.filter(store=store, date=day).select_related("cast", "reviewed_by")
+        records = CastAccountingConfirmation.objects.filter(store=store, date=day).select_related("cast", "reviewed_by").prefetch_related(
+            Prefetch("events", queryset=CastAccountingConfirmationEvent.objects.select_related(
+                "recorded_by").order_by("-pk")[:30], to_attr="recent_events"))
         balances = {}
         for row in CastAccountingConfirmation.objects.filter(store=store, date__lte=day, unpaid_amount__isnull=False).order_by('cast_id', '-date'):
             balances.setdefault(row.cast_id, {"amount": row.unpaid_amount, "date": row.date.isoformat()})
@@ -60,7 +63,7 @@ class CastAccountingView(SettlementWriteLock, APIView):
                       "history": [{"before": e.before, "after": e.after,
                                    "recorded_at": e.created_at.isoformat(),
                                    "recorded_by": e.recorded_by.get_username() if e.recorded_by else None}
-                                  for e in row.events.select_related("recorded_by").order_by("-pk")[:30]]}
+                                  for e in row.recent_events]}
                      for row in records]})
 
     @transaction.atomic

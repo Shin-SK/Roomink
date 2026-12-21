@@ -1974,11 +1974,13 @@ def _settlement_forecasts(store, day, cast=None):
     for order in orders:
         grouped.setdefault(order.cast_id, []).append(order)
 
+    from .services.settlement_batch import SettlementBatch
+    batch = SettlementBatch(store, day, grouped.keys())
     result = []
     for items in grouped.values():
         person = items[0].cast
         sales = _sales_for_orders(person, items, CURRENT_PAY_VERSION)
-        expenses = _cast_expense_totals(person, day, len(items))
+        expenses = batch.expenses(person.pk, len(items))
         pay = sales["estimated_pay"] - expenses["expense_total"]
         pending = sum(order.payment_method == Order.PaymentMethod.UNSET for order in items)
         cash = cash_received_total(items)
@@ -2061,7 +2063,7 @@ def _allocation_amounts(gross_pay, net_sales_after_fee, expenses):
 def _checkout_compensation(checkout):
     """退勤提出に固定された売上・雑費から、当日の報酬を算出する。"""
     return (checkout.estimated_pay
-            - sum(checkout.expense_snapshots.values_list("amount", flat=True))
+            - sum(item.amount for item in checkout.expense_snapshots.all())
             - (checkout.daily_expense_total or 0))
 
 
@@ -4618,6 +4620,11 @@ class CastAdjustmentViewSet(SettlementWriteLock, viewsets.ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         self.check_manager(request)
         instance = self.get_object()
+        if "expected_updated_at" in request.data:
+            if (instance.status != CastAdjustment.Status.OPEN or
+                    request.data["expected_updated_at"] != instance.updated_at.isoformat()):
+                return Response({"detail": "明細が変更されました。一覧を再読み込みしてください。"}, status=409)
+            _require_daily_settlement_open(instance.store, instance.date)
         # 未解消（OPEN）以外は、メモ以外の変更を認めない（解消/無効化後の履歴を保護するため）
         if instance.status != CastAdjustment.Status.OPEN:
             non_memo_fields = [f for f in request.data.keys() if f != "memo"]
@@ -4629,6 +4636,8 @@ class CastAdjustmentViewSet(SettlementWriteLock, viewsets.ModelViewSet):
         return super().partial_update(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        if self.request.data.get("from_daily_list"):
+            _require_daily_settlement_open(get_user_store(self.request), serializer.validated_data["date"])
         serializer.save(store=get_user_store(self.request), created_by=self.request.user)
 
     @action(detail=True, methods=["post"])
@@ -8185,11 +8194,16 @@ class DailySettlementView(APIView):
         payload = compute_daily_settlement(
             store,
             d,
-            cast_expense_totals_fn=_cast_expense_totals,
             allocation_amounts_fn=_allocation_amounts,
         )
         return Response({
             **payload,
+            "open_adjustments": [
+                dict(id=a.pk, cast_id=a.cast_id, cast_name=a.cast.name, amount=a.amount,
+                     title=a.title, updated_at=a.updated_at.isoformat())
+                for a in CastAdjustment.objects.filter(store=store, cast__store=store, date=d,
+                    status=CastAdjustment.Status.OPEN).select_related("cast").order_by("pk")
+            ] if "adjust" in grants(request.user, store) else [],
             "forecasts": [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d),
         })
 
@@ -8230,7 +8244,6 @@ class DailySettlementLockView(APIView):
             live_data = compute_daily_settlement(
                 store,
                 d,
-                cast_expense_totals_fn=_cast_expense_totals,
                 allocation_amounts_fn=_allocation_amounts,
             )
             snapshot = {
@@ -8322,7 +8335,6 @@ class DailySettlementExportView(APIView):
         data = compute_daily_settlement(
             store,
             d,
-            cast_expense_totals_fn=_cast_expense_totals,
             allocation_amounts_fn=_allocation_amounts,
         )
 

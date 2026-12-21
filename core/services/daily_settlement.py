@@ -16,13 +16,14 @@ from ..models import (
     ShiftAssignment,
 )
 from .business_datetime import business_date_for_datetime, format_extended_time
+from .settlement_batch import SettlementBatch
 from .checkout_registration import settlement_state
 from .compensation import CURRENT_PAY_VERSION, compensation_total
 from .reservation_access import card_payment_amount
 from .sales import get_done_orders_for_business_range, payment_financial_summary
 
 
-def compute_daily_settlement(store, d, *, cast_expense_totals_fn, allocation_amounts_fn):
+def compute_daily_settlement(store, d, *, allocation_amounts_fn):
     """Return daily settlement payload dict for ``store`` on date ``d``.
 
     Returns the locked snapshot when a LOCKED DailySettlement exists, otherwise
@@ -83,7 +84,9 @@ def compute_daily_settlement(store, d, *, cast_expense_totals_fn, allocation_amo
 
     done_orders = get_done_orders_for_business_range(store, d, d).filter(
         cast_id__in=cast_ids,
-    )
+    ).select_related("store")
+    batch = SettlementBatch(store, d, cast_ids)
+    batch.load_history(store, d, cast_ids)
     orders_by_cast = defaultdict(list)
     for o in done_orders:
         orders_by_cast[o.cast_id].append(o)
@@ -146,7 +149,7 @@ def compute_daily_settlement(store, d, *, cast_expense_totals_fn, allocation_amo
         allocation = allocation_amounts_fn(
             back_amount,
             net_sales_after_payment_fee,
-            cast_expense_totals_fn(cast, d, order_count),
+            batch.expenses(cast_id, order_count),
         )
         expense_total = allocation["expense_total"]
 
@@ -164,7 +167,7 @@ def compute_daily_settlement(store, d, *, cast_expense_totals_fn, allocation_amo
         net_pay = back_amount - expense_total + point_total - cash_sales_total
 
         shift_text = " / ".join(cast_shifts.get(cast_id, []))
-        handover = settlement_state(cast, d)
+        handover = settlement_state(cast, d, batch=batch, orders=cast_orders)
         handover["can_register_by_store"] = (
             handover.get("settlement_mode") != "DEFERRED"
             and not handover["cash_handover_recorded"]
