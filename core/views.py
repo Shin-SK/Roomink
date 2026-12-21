@@ -36,6 +36,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import Dial, VoiceResponse
+from .settlement_access import SettlementAccess, SettlementWriteLock, grants, require_grant, today as settlement_today
 from .store_access import (
     get_request_profile,
     get_user_store,
@@ -370,6 +371,8 @@ def auth_me(request):
         "store_id": store.id if store else None,
         "store_name": store.name if store else "",
         "role": primary_role,
+        "settlement_permissions": grants(request.user, store) if primary_role in ("manager", "staff", "superuser") else [],
+        "business_date": settlement_today(store) if store else None,
         "roles": roles,
         "is_superuser": request.user.is_superuser,
         "is_operation_group_manager": bool(
@@ -1931,7 +1934,11 @@ def _compute_cast_done_sales(cast, d, *, pay_version=CURRENT_PAY_VERSION):
     """指定キャスト・指定日のDONE注文を集計し、売上/給与見込みを返す（CastTodaySalesView/CastCheckoutViewで共用）"""
     done_orders = get_done_orders_for_business_range(cast.store, d, d).filter(cast=cast)
 
-    done_count = done_orders.count()
+    return _sales_for_orders(cast, list(done_orders), pay_version)
+
+
+def _sales_for_orders(cast, done_orders, pay_version):
+    done_count = len(done_orders)
     total_sales = sum(o.total_price for o in done_orders)
     course_sales = sum(o.course_price for o in done_orders)
     options_sales = sum(o.options_price for o in done_orders)
@@ -1949,6 +1956,41 @@ def _compute_cast_done_sales(cast, d, *, pay_version=CURRENT_PAY_VERSION):
         "course_sales": course_sales,
         "options_sales": options_sales,
     }
+
+
+def _settlement_forecasts(store, day, cast=None):
+    """Reservation estimates only. Never feed checkout snapshots or the ledger."""
+    from .services.sales import cash_received_total
+
+    start, end = business_day_range(day, store.timezone)
+    orders = Order.objects.filter(
+        store=store, cast__store=store, cast__is_booking_queue=False, start__gte=start, start__lt=end,
+        status__in=[Order.Status.CONFIRMED, Order.Status.IN_PROGRESS,
+                    Order.Status.PENDING_FINALIZE, Order.Status.DONE],
+    ).select_related("cast__store", "store").order_by("cast_id", "start", "id")
+    if cast is not None:
+        orders = orders.filter(cast=cast)
+    grouped = {}
+    for order in orders:
+        grouped.setdefault(order.cast_id, []).append(order)
+
+    result = []
+    for items in grouped.values():
+        person = items[0].cast
+        sales = _sales_for_orders(person, items, CURRENT_PAY_VERSION)
+        expenses = _cast_expense_totals(person, day, len(items))
+        pay = sales["estimated_pay"] - expenses["expense_total"]
+        pending = sum(order.payment_method == Order.PaymentMethod.UNSET for order in items)
+        cash = cash_received_total(items)
+        result.append({
+            "cast_id": person.pk, "cast_name": person.name, "count": len(items),
+            "sales": sales["total_sales"], "pay": pay, "pending": pending,
+            "cash": None if pending else cash,
+            "deposit": None if pending else max(0, cash - pay),
+            "take_home": None if pending else min(cash, max(0, pay)),
+            "shortfall": None if pending else min(0, cash - pay),
+        })
+    return result
 
 
 def _checkout_sales_items(cast, d):
@@ -2193,6 +2235,7 @@ class CastCheckoutView(APIView):
         from .accounting_views import latest_unpaid
         result = {
             "date": today.isoformat(),
+            "forecasts": [] if current_day in locked else _settlement_forecasts(cast.store, current_day, cast),
             "settlement_mode": "DEFERRED" if deferred else "LEGACY",
             "confirmed_unpaid": latest_unpaid(cast, today) if deferred else None,
             "current_business_date": current_day.isoformat(),
@@ -3778,7 +3821,8 @@ class StaffViewSet(viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             profile.is_active = False
-            profile.save(update_fields=["is_active", "updated_at"])
+            profile.settlement_permissions = []
+            profile.save(update_fields=["is_active", "settlement_permissions", "updated_at"])
             StoreInvitation.objects.filter(store=store, recipient=profile.user, status="pending").update(status="revoked", responded_at=timezone.now())
             # Invitations issued by a removed manager must not become grants later.
             StoreInvitation.objects.filter(store=store, invited_by=profile.user, status="pending").update(status="revoked", responded_at=timezone.now())
@@ -4238,7 +4282,13 @@ class CastExpenseTemplateHistoryViewSet(viewsets.ReadOnlyModelViewSet):
 class CastCheckoutViewSet(viewsets.ModelViewSet):
     """退勤提出一覧/詳細の閲覧 + manager_memo編集 + 確認/差戻し/未確認に戻す — manager のみ。
     提出自体はキャスト側 CastCheckoutView からのみ行う（create/delete はここでは提供しない）。"""
-    permission_classes = [IsAuthenticated, IsManager]
+    permission_classes = [IsAuthenticated, SettlementAccess]
+    settlement_actions = {
+        "list": "view", "retrieve": "view", "review": "confirm",
+        "register_by_store": "confirm", "return_to_cast": "correct",
+        "reset_to_submitted": "correct", "cash_receipt_correction": "correct",
+        "office_payment": "pay",
+    }
     http_method_names = ["get", "post", "patch", "head", "options"]
     queryset = (
         CastDailyCheckout.objects
@@ -4261,10 +4311,7 @@ class CastCheckoutViewSet(viewsets.ModelViewSet):
         return super().get_queryset().filter(store=store)
 
     def check_manager(self, request):
-        profile = get_request_profile(request)
-        if profile is None or profile.role != "manager":
-            from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied("この操作はマネージャーのみ利用可能です")
+        self.check_permissions(request)
 
     def partial_update(self, request, *args, **kwargs):
         # manager_memo以外はserializerのread_only_fieldsで書き込み不可
@@ -4279,6 +4326,8 @@ class CastCheckoutViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], url_path="register-by-store")
     def register_by_store(self, request):
         self.check_manager(request)
+        if request.data.get("date") != settlement_today(get_user_store(request)).isoformat():
+            require_grant(request, "correct")
         from .services.checkout_registration import register_by_store
         instance, created = register_by_store(get_user_store(request), request.user, request.data)
         return Response(CastDailyCheckoutSerializer(instance).data, status=201 if created else 200)
@@ -4437,6 +4486,8 @@ class CastCheckoutViewSet(viewsets.ModelViewSet):
         else:
             received_on = business_date_for_datetime(timezone.now(), instance.store.timezone)
 
+        if received_on != settlement_today(instance.store):
+            require_grant(request, "correct")
         with transaction.atomic():
             instance = (
                 CastDailyCheckout.objects.select_for_update()
@@ -4530,9 +4581,13 @@ class CastCheckoutViewSet(viewsets.ModelViewSet):
 # 給与確定・支払い処理・DailySettlementView・CastDailyCheckoutの給与計算には一切接続しない。
 # ──────────────────────────────────────
 
-class CastAdjustmentViewSet(viewsets.ModelViewSet):
+class CastAdjustmentViewSet(SettlementWriteLock, viewsets.ModelViewSet):
     """調整金台帳の CRUD — manager のみ。削除は不可（無効化=VOIDで対応）。"""
-    permission_classes = [IsAuthenticated, IsManager]
+    permission_classes = [IsAuthenticated, SettlementAccess]
+    settlement_actions = {
+        "list": "adjust", "retrieve": "adjust", "create": "adjust",
+        "partial_update": "adjust", "resolve": "adjust", "void": "adjust",
+    }
     http_method_names = ["get", "post", "patch", "head", "options"]
     queryset = (
         CastAdjustment.objects
@@ -4554,10 +4609,7 @@ class CastAdjustmentViewSet(viewsets.ModelViewSet):
         return super().get_queryset().filter(store=store)
 
     def check_manager(self, request):
-        profile = get_request_profile(request)
-        if profile is None or profile.role != "manager":
-            from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied("この操作はマネージャーのみ利用可能です")
+        self.check_permissions(request)
 
     def create(self, request, *args, **kwargs):
         self.check_manager(request)
@@ -8105,7 +8157,8 @@ class CustomerExportView(APIView):
 @document_object_api_view
 class DailySettlementView(APIView):
     """GET /api/op/daily-settlement/?date=YYYY-MM-DD"""
-    permission_classes = [IsAuthenticated, IsManager]
+    permission_classes = [IsAuthenticated, SettlementAccess]
+    settlement_actions = {"GET": "view"}
 
     def _parse_date(self, request):
         date_str = request.query_params.get("date") or request.data.get("date")
@@ -8123,7 +8176,6 @@ class DailySettlementView(APIView):
             )
 
     def get(self, request):
-        _require_manager(request)
         store = get_user_store(request)
 
         d, err = self._parse_date(request)
@@ -8136,7 +8188,10 @@ class DailySettlementView(APIView):
             cast_expense_totals_fn=_cast_expense_totals,
             allocation_amounts_fn=_allocation_amounts,
         )
-        return Response(payload)
+        return Response({
+            **payload,
+            "forecasts": [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d),
+        })
 
 
 @document_object_api_view

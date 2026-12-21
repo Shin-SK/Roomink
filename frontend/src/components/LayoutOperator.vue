@@ -57,6 +57,14 @@ const navItems = computed(() => {
   if (isSuperuser.value) {
     items.unshift({ to: '/platform', icon: 'building-community', label: 'Roomink運営', page: 'platform' })
   }
+  const grants = currentUser.value?.settlement_permissions || []
+  if (!isManager.value && grants.includes('view')) {
+    items.push(
+      { to: '/op/daily-settlement', icon: 'calculator', label: '日給一覧', page: 'daily-settlement' },
+      { to: '/op/cast-checkouts', icon: 'door-exit', label: '精算確認', page: 'cast-checkouts' },
+    )
+    if (grants.includes('adjust')) items.push({ to: '/op/cast-adjustments', icon: 'cash-banknote', label: '調整金', page: 'cast-adjustments' })
+  }
   if (isManager.value) {
     items.push(
       { to: '/op/sales', icon: 'chart-bar', label: '売上確認', page: 'sales' },

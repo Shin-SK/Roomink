@@ -42,6 +42,11 @@ async function revoke(invitation) {
 // Form
 const showForm = ref(false)
 const editingId = ref(null)
+const grants = {
+  view: '精算金額の閲覧', confirm: '当日の精算確定', collect: '回収金額の確認',
+  adjust: '調整金の変更', pay: '直接支払いの記録', correct: '過去・確定済みの訂正',
+}
+const presets = { 権限なし: [], 受付: ['view', 'confirm'], 経理: Object.keys(grants) }
 const form = ref(emptyForm())
 const formError = ref('')
 const saving = ref(false)
@@ -49,7 +54,7 @@ const uploading = ref(false)
 const showPassword = ref(false)
 
 function emptyForm() {
-  return { username: '', password: '', email: '', role: 'staff', avatar_url: '' }
+  return { username: '', password: '', email: '', role: 'staff', avatar_url: '', settlement_permissions: [] }
 }
 
 async function loadStaffs() {
@@ -84,6 +89,7 @@ function openEdit(s) {
     password: '',
     email: s.email || '',
     role: s.role,
+    settlement_permissions: [...(s.settlement_permissions || [])],
     avatar_url: s.avatar_url || '',
   }
   formError.value = ''
@@ -136,12 +142,13 @@ async function onSave() {
   formError.value = ''
   try {
     if (editingId.value) {
-      const payload = { email: form.value.email, role: form.value.role, avatar_url: form.value.avatar_url }
+      const payload = { settlement_permissions: form.value.settlement_permissions, email: form.value.email, role: form.value.role, avatar_url: form.value.avatar_url }
       if (!accountEditable.value) { delete payload.email; delete payload.avatar_url }
       if (form.value.password) payload.password = form.value.password
       await api.updateStaff(editingId.value, payload)
     } else {
       await api.createStaff({
+        settlement_permissions: form.value.settlement_permissions,
         username: form.value.username,
         password: form.value.password,
         email: form.value.email,
@@ -259,7 +266,7 @@ const roleLabel = (role) => role === 'manager' ? 'マネージャー' : 'スタ�
 
     <!-- Form modal -->
     <div v-if="showForm" class="modal d-block" style="background: rgba(0,0,0,0.3);" @click.self="showForm = false">
-      <div class="modal-dialog">
+      <div class="modal-dialog modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
             <h5 class="modal-title">{{ editingId ? 'スタッフ編集' : 'スタッフ追加' }}</h5>
@@ -351,11 +358,26 @@ const roleLabel = (role) => role === 'manager' ? 'マネージャー' : 'スタ�
 
             <div class="mb-3">
               <label class="form-label">権限 <span class="text-danger">*</span></label>
-              <select v-model="form.role" class="form-select">
+              <select v-model="form.role" class="form-select" @change="form.settlement_permissions = []">
                 <option value="staff">スタッフ</option>
                 <option value="manager">マネージャー</option>
               </select>
             </div>
+            <fieldset v-if="form.role === 'staff'" class="border rounded-3 p-3">
+              <legend class="float-none w-auto px-1 fs-6 fw-bold">この店舗の精算権限</legend>
+              <div class="d-flex flex-wrap gap-2 mb-3">
+                <button v-for="(keys, label) in presets" :key="label" type="button"
+                  class="btn btn-sm btn-outline-primary" @click="form.settlement_permissions = [...keys]">{{ label }}</button>
+              </div>
+              <label v-for="(label, key) in grants" :key="key" class="d-flex gap-2 mb-2">
+                <input v-model="form.settlement_permissions" type="checkbox" class="form-check-input" :value="key"
+                  :disabled="key !== 'view' && !form.settlement_permissions.includes('view')"
+                  @change="key === 'view' && !$event.target.checked && (form.settlement_permissions = [])">
+                {{ label }}
+              </label>
+              <div class="form-text">ひな型を選んでから個別に変更できます。閲覧を外すとすべて解除されます。</div>
+            </fieldset>
+            <p v-else class="small text-muted">マネージャーはすべての精算操作と権限管理ができます。</p>
           </div>
           <div class="modal-footer d-flex">
             <button v-if="editingId" class="btn btn-outline-danger me-auto" @click="onDelete({ id: editingId, username: form.username })">

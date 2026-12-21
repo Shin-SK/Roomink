@@ -1,4 +1,5 @@
 <script setup>
+import { canSettle, settlementDate } from '../../router.js'
 import { ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LayoutOperator from '../../components/LayoutOperator.vue'
@@ -34,7 +35,7 @@ const resolveError = ref('')
 
 function emptyForm() {
   return {
-    cast: '', date: new Date().toISOString().slice(0, 10), amount: 0,
+    cast: '', date: settlementDate(), amount: 0,
     title: '', memo: '', source_type: 'MANUAL', source_checkout: null,
   }
 }
@@ -218,7 +219,7 @@ function castName(id) {
       <div class="card-header d-flex align-items-center justify-content-between">
         <span><i class="ti ti-cash-banknote"></i> 調整金台帳</span>
         <div class="d-flex gap-2">
-          <button class="btn btn-sm btn-outline-dark" @click="exportCsv">
+          <button v-if="canSettle('manage')" class="btn btn-sm btn-outline-dark" @click="exportCsv">
             <i class="ti ti-download"></i> CSV
           </button>
           <button class="btn btn-primary btn-sm" @click="openCreate">
@@ -298,6 +299,7 @@ function castName(id) {
               <td>{{ a.resolved_by_name || '—' }}</td>
               <td>{{ formatDateTime(a.resolved_at) }}</td>
               <td>
+                <template v-if="canSettle('adjust', a.date)">
                 <button
                   v-if="a.status === 'OPEN'"
                   class="btn btn-outline-primary btn-sm me-1"
@@ -311,11 +313,12 @@ function castName(id) {
                   @click="openResolve(a)"
                 ><i class="ti ti-check"></i></button>
                 <button
-                  v-if="a.status !== 'VOID'"
+                  v-if="a.status !== 'VOID' && (a.status === 'OPEN' || canSettle('correct'))"
                   class="btn btn-outline-danger btn-sm"
                   title="無効化"
                   @click="openVoid(a)"
                 ><i class="ti ti-ban"></i></button>
+                </template>
               </td>
             </tr>
           </tbody>
@@ -339,7 +342,7 @@ function castName(id) {
 
             <div class="mb-3">
               <label class="form-label">日付 <span class="text-danger">*</span></label>
-              <input v-model="form.date" type="date" class="form-control" />
+              <input :disabled="!canSettle('correct')" v-model="form.date" type="date" class="form-control" />
             </div>
             <div class="mb-3">
               <label class="form-label">キャスト <span class="text-danger">*</span></label>

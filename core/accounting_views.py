@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Cast, CastAccountingConfirmation, CastAccountingConfirmationEvent, CastDailyCheckout, Store
-from .permissions import IsManager
+from .settlement_access import SettlementAccess, SettlementWriteLock, require_grant
 from .store_access import get_user_store
 from .services.business_datetime import business_date_for_datetime
 from .services.envelope_receipts import digest
@@ -34,8 +34,9 @@ def latest_unpaid(cast, day):
 
 @extend_schema_view(get=extend_schema(request=None, responses=OpenApiTypes.OBJECT),
                     post=extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT))
-class CastAccountingView(APIView):
-    permission_classes = [IsAuthenticated, IsManager]
+class CastAccountingView(SettlementWriteLock, APIView):
+    permission_classes = [IsAuthenticated, SettlementAccess]
+    settlement_actions = {"GET": "view", "POST": "collect"}
 
     def day(self, value):
         try:
@@ -92,6 +93,8 @@ class CastAccountingView(APIView):
         # A cast submission and daily lock are not prerequisites: accounting may arrive weeks later.
         record = CastAccountingConfirmation.objects.filter(store=store, cast=cast, date=day).first()
         before = accounting_state(record)
+        if record is not None:
+            require_grant(request, "correct")
         version = data.get("version")
         if isinstance(version, bool) or not isinstance(version, int) or version != before["version"]:
             return Response({"detail": "内容が更新されています。入力を残して最新内容を確認してください。"}, status=409)

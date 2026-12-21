@@ -682,6 +682,19 @@ class CastAdjustmentSerializer(serializers.ModelSerializer):
             "resolved_by", "resolved_at", "resolved_memo",
         ]
 
+    def validate(self, attrs):
+        from .store_access import get_user_store
+        from .settlement_access import today, require_grant
+        request = self.context["request"]
+        store = get_user_store(request)
+        for key in ("cast", "source_checkout", "source_order"):
+            target = attrs.get(key)
+            if target and target.store_id != store.pk:
+                raise serializers.ValidationError("対象を確認してください。")
+        if attrs.get("date") and attrs["date"] != today(store):
+            require_grant(request, "correct")
+        return attrs
+
     def get_created_by_name(self, obj) -> Optional[str]:
         return obj.created_by.username if obj.created_by else None
 
@@ -804,11 +817,23 @@ class StaffSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StoreMembership
-        fields = ["id", "username", "email", "role", "avatar_url", "store", "account_editable"]
+        fields = ["id", "username", "email", "role", "avatar_url", "store", "account_editable", "settlement_permissions"]
         read_only_fields = ["store"]
 
 
-class StaffCreateSerializer(serializers.Serializer):
+class StaffGrantsSerializer(serializers.Serializer):
+    from .settlement_access import GRANTS
+    settlement_permissions = serializers.ListField(
+        child=serializers.ChoiceField(choices=GRANTS), required=False, max_length=len(GRANTS),
+    )
+
+    def validate_settlement_permissions(self, value):
+        if value and "view" not in value:
+            raise serializers.ValidationError("精算操作には閲覧権限が必要です。")
+        return sorted(set(value))
+
+
+class StaffCreateSerializer(StaffGrantsSerializer):
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(max_length=128, write_only=True)
     email = serializers.EmailField(required=False, allow_blank=True, default="")
@@ -849,10 +874,14 @@ class StaffCreateSerializer(serializers.Serializer):
             role=validated_data.pop("role", "staff"),
             avatar_url=validated_data.pop("avatar_url", ""),
         )
-        return StoreMembership.objects.get(user=profile.user, store=store)
+        member = StoreMembership.objects.get(user=profile.user, store=store)
+        if member.role == "staff" and "settlement_permissions" in validated_data:
+            member.settlement_permissions = validated_data["settlement_permissions"]
+            member.save(update_fields=["settlement_permissions"])
+        return member
 
 
-class StaffUpdateSerializer(serializers.Serializer):
+class StaffUpdateSerializer(StaffGrantsSerializer):
     email = serializers.EmailField(required=False, allow_blank=True)
     role = serializers.ChoiceField(
         choices=[("staff", "スタッフ"), ("manager", "マネージャー")],
@@ -890,6 +919,10 @@ class StaffUpdateSerializer(serializers.Serializer):
         email = validated_data.pop("email", None)
         if "role" in validated_data:
             instance.role = validated_data["role"]
+        instance.settlement_permissions = (
+            validated_data.get("settlement_permissions", instance.settlement_permissions)
+            if instance.role == "staff" else []
+        )
         instance.save()
         profile = instance.user.profile
         updates = {}

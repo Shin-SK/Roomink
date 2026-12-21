@@ -1,4 +1,6 @@
 <script setup>
+import SettlementForecast from '../../components/SettlementForecast.vue'
+import { canSettle, settlementDate } from '../../router.js'
 import { settlementStoreShare } from '../../settlementDisplay.js'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -11,7 +13,8 @@ import { api } from '../../api.js'
 const loading = ref(true)
 const error = ref('')
 const route = useRoute()
-const selectedDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(route.query.date || '') ? route.query.date : new Date().toISOString().slice(0, 10))
+const selectedDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(route.query.date || '') ? route.query.date : settlementDate())
+const forecasts = ref([])
 const rows = ref([])
 const envelopeRows = ref([])
 const accountingRows = ref([])
@@ -68,6 +71,7 @@ async function fetchSettlement() {
   loading.value = true
   error.value = ''
   try {
+    forecasts.value = []
     envelopeRows.value = []
     accountingRows.value = []
     accountingData.value = {}
@@ -75,6 +79,7 @@ async function fetchSettlement() {
     accountingCast.value = ''
     const [data, envelopes, accounting] = await Promise.all([api.getDailySettlement(selectedDate.value), api.getEnvelopeReceipts(selectedDate.value), api.getCastAccounting(selectedDate.value)])
     if (number !== fetchNumber) return
+    forecasts.value = data.forecasts || []
     envelopeRows.value = envelopes.rows || []
     accountingRows.value = accounting.rows || []
     accountingData.value = accounting
@@ -161,7 +166,7 @@ function formatDt(iso) {
           <span v-if="settlementStatus === 'LOCKED'" class="badge bg-success ms-2">確定済</span>
           <span v-else class="badge bg-secondary ms-2">未確定</span>
         </span>
-        <div class="d-flex gap-2">
+        <div v-if="canSettle('manage')" class="d-flex gap-2">
           <a
             v-if="rows.length"
             :href="csvExportUrl"
@@ -201,7 +206,15 @@ function formatDt(iso) {
             </small>
           </div>
         </div>
-        <div v-if="settlementStatus === 'LOCKED'" class="mb-3">
+        <section v-if="forecasts.length" class="mb-4">
+          <h6 class="fw-bold">予約から見た精算見込み</h6>
+          <div class="row row-cols-1 row-cols-xl-2">
+            <div v-for="estimate in forecasts" :key="estimate.cast_id" class="col">
+              <SettlementForecast :row="estimate" :date="selectedDate" operator />
+            </div>
+          </div>
+        </section>
+        <div v-if="canSettle('manage') && settlementStatus === 'LOCKED'" class="mb-3">
           <label class="form-label small fw-bold" for="settlement-unlock-reason">ロック解除理由</label>
           <textarea
             id="settlement-unlock-reason"
@@ -230,13 +243,13 @@ function formatDt(iso) {
             <div><label for="accounting-add-cast" class="form-label small">当日の売上がないキャストを確認</label><select id="accounting-add-cast" v-model="accountingCast" class="form-select"><option value="">キャストを選択</option><option v-for="cast in availableAccountingCasts" :key="cast.cast_id" :value="cast.cast_id">{{ cast.cast_name }}</option></select></div>
             <button type="button" class="btn btn-outline-primary" :disabled="!accountingCast" @click="addAccountingCast">確認欄を表示</button>
           </div>
-          <CastAccountingCard v-for="row in accountingCards" :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate" :entry="accountingRows.find(item => item.cast_id === row.cast_id)" @saved="refreshAccounting" />
+          <CastAccountingCard :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" v-for="row in accountingCards" :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate" :entry="accountingRows.find(item => item.cast_id === row.cast_id)" @saved="refreshAccounting" />
         </div>
 
         <div v-if="!loading && rows.some(row => row.receivable_amount !== undefined)" class="mb-4">
           <h6 class="fw-bold mb-2">前回の残りを含めた受け取り状況</h6>
           <p class="small text-muted">下の「当日分だけの計算」とは別に、前回からの未受取と実際の受取額を確認できます。{{ settlementStatus === 'LOCKED' ? 'この日を確定した時点の記録です。' : '' }}</p>
-          <SettlementHandover v-for="row in rows.filter(row => row.receivable_amount !== undefined)"
+          <SettlementHandover :allow-confirm="canSettle('confirm', selectedDate)" v-for="row in rows.filter(row => row.receivable_amount !== undefined)"
             :key="`${selectedDate}-${row.cast_id}`" :row="row" :date="selectedDate"
             :locked="settlementStatus === 'LOCKED'" @saved="fetchSettlement" />
         </div>
@@ -309,7 +322,7 @@ function formatDt(iso) {
                   <div v-if="r.net_pay < 0" class="small fw-normal" style="font-size: 0.65rem;">{{ r.settlement_mode === 'DEFERRED' ? '店へ残す目安' : '手元残' }} {{ yen(-r.net_pay) }}</div>
                   <div v-else-if="r.settlement_mode === 'DEFERRED' && r.net_pay > 0" class="small fw-normal" style="font-size: 0.65rem;">店舗から受け取る目安</div>
                 </td>
-                <td><span v-if="r.settlement_mode === 'DEFERRED'" class="small text-muted">上の経理確認で記録</span><EnvelopeReceiptCell v-else :key="`${selectedDate}-${r.cast_id}`" :entry="envelopeRows.find(item => item.cast_id === r.cast_id)" @saved="refreshEnvelopes" /></td>
+                <td><span v-if="r.settlement_mode === 'DEFERRED'" class="small text-muted">上の経理確認で記録</span><EnvelopeReceiptCell v-else :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" :key="`${selectedDate}-${r.cast_id}`" :entry="envelopeRows.find(item => item.cast_id === r.cast_id)" @saved="refreshEnvelopes" /></td>
               </tr>
             </tbody>
             <tfoot>
@@ -334,7 +347,7 @@ function formatDt(iso) {
 
         <div v-for="entry in envelopeRows.filter(item => !rows.some(row => row.cast_id === item.cast_id))" :key="`${selectedDate}-${entry.checkout}`" class="border rounded p-3 mt-3">
           <h6>{{ entry.cast_name }}（日給明細にない提出）</h6>
-          <EnvelopeReceiptCell :entry="entry" @saved="refreshEnvelopes" />
+          <EnvelopeReceiptCell :allow-collect="canSettle('collect')" :allow-correct="canSettle('correct')" :entry="entry" @saved="refreshEnvelopes" />
         </div>
         <p v-if="envelopeRows.length" class="small text-muted mt-3">封筒の受領確認は給与・繰越・金庫残高を変更しません。過去日の封筒は、その営業日を選択して確認してください。</p>
 

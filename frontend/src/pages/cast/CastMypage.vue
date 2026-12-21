@@ -1,4 +1,5 @@
 <script setup>
+import SettlementForecast from '../../components/SettlementForecast.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import LayoutCast from '../../components/LayoutCast.vue'
 import RoomCashPanel from '../../components/RoomCashPanel.vue'
@@ -557,6 +558,8 @@ function formatMonthDay(dateStr) {
           <div class="ca-shift-prompt__hint">出勤2時間前までに確認してください。</div>
         </div>
 
+        <SettlementForecast v-if="!checkoutLoadError && checkoutData?.forecasts?.length"
+          :row="checkoutData.forecasts[0]" :date="checkoutData.current_business_date" />
         <div class="rk-section-header ca-bookings-heading">
           <span><i class="ti ti-calendar-event"></i> 本日の予約</span>
           <span class="ca-bookings-count">{{ totalOrders }}件<span v-if="unconfirmedCount > 0" class="ca-bookings-unconfirmed">未確認 {{ unconfirmedCount }}件</span></span>

@@ -1,7 +1,8 @@
 <script setup>
+
 import { computed, ref } from 'vue'
 import { api } from '../api.js'
-const props = defineProps({ row: Object, date: String, entry: Object })
+const props = defineProps({ row: Object, date: String, entry: Object, allowCollect: Boolean, allowCorrect: Boolean })
 const emit = defineEmits(['saved'])
 const editing = ref(false)
 const saving = ref(false)
@@ -69,8 +70,8 @@ async function refreshKeepingInput() {
     </div>
     <div v-if="entry?.memo" class="small mb-2" style="white-space: pre-wrap">{{ entry.memo }}</div>
     <div v-if="entry?.reviewed_at" class="small text-muted mb-2">記録者 {{ entry.reviewed_by }}・{{ new Date(entry.reviewed_at).toLocaleString('ja-JP') }}</div>
-    <button v-if="!editing" type="button" class="btn btn-outline-primary btn-sm" @click="open">経理の確認内容を記録</button>
-    <form v-else @submit.prevent="save">
+    <button v-if="!editing && allowCollect && (!entry || allowCorrect)" type="button" class="btn btn-outline-primary btn-sm" @click="open">経理の確認内容を記録</button>
+    <form v-else-if="editing" @submit.prevent="save">
       <div v-if="error" class="alert alert-danger small" role="alert">{{ error }}</div>
       <div class="row g-3">
         <div class="col-sm-6"><label :for="`collected-${row.cast_id}`" class="form-label small">実際に回収できた金額（円）</label><input :id="`collected-${row.cast_id}`" v-model.number="collected" type="number" min="0" step="1" class="form-control" placeholder="未確認なら空欄" :disabled="saving"></div>

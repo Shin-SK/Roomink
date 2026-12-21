@@ -110,14 +110,14 @@ const routes = [
   { path: '/op/shift-requests', name: 'op-shift-requests', component: OpShiftRequests },
   { path: '/op/rooms', name: 'room-schedule', component: RoomSchedule },
   { path: '/op/cast-expenses', name: 'cast-expenses', component: CastExpenses },
-  { path: '/op/cast-checkouts', name: 'cast-checkouts', component: CastCheckouts, meta: { managerOnly: true } },
+  { path: '/op/cast-checkouts', name: 'cast-checkouts', component: CastCheckouts, meta: { managerOnly: true, settlement: 'view' } },
   { path: '/op/room-cash', name: 'room-cash', component: RoomCash, meta: { managerOnly: true } },
-  { path: '/op/cast-adjustments', name: 'cast-adjustments', component: CastAdjustments, meta: { managerOnly: true } },
+  { path: '/op/cast-adjustments', name: 'cast-adjustments', component: CastAdjustments, meta: { managerOnly: true, settlement: 'adjust' } },
   { path: '/op/cast-notes', name: 'cast-notes', component: CastNotes },
   { path: '/op/support', name: 'support-inbox', component: SupportInbox, meta: { managerOnly: true } },
   { path: '/op/settings/payment-fees', name: 'settings-payment-fees', component: SettingsPaymentFees, meta: { managerOnly: true } },
   { path: '/op/settings/business-day', name: 'settings-business-day', component: SettingsBusinessDay, meta: { managerOnly: true } },
-  { path: '/op/daily-settlement', name: 'daily-settlement', component: DailySettlement, meta: { managerOnly: true } },
+  { path: '/op/daily-settlement', name: 'daily-settlement', component: DailySettlement, meta: { managerOnly: true, settlement: 'view' } },
   { path: '/op/sales', name: 'sales', component: Sales, meta: { managerOnly: true } },
   { path: '/op/sales-summary', name: 'sales-summary', component: SalesSummary, meta: { managerOnly: true } },
   { path: '/op/point-logs', name: 'point-logs', component: PointLogs },
@@ -206,6 +206,8 @@ async function ensureAuth() {
       authed: true,
       role: me.role,
       roles: me.roles || [me.role],
+      grants: me.settlement_permissions || [],
+      businessDate: me.business_date,
       isSuperuser: Boolean(me.is_superuser),
       isOperationGroupManager: Boolean(me.is_operation_group_manager),
     }
@@ -229,6 +231,7 @@ function homeForRole(role) {
 }
 
 router.beforeEach(async (to) => {
+  if (to.meta.settlement) authCache = null
   const isOp = to.path.startsWith('/op/')
   const isCast = to.path.startsWith('/cast/')
   const isCu = to.path.startsWith('/cu/') || to.meta.customer
@@ -278,7 +281,7 @@ router.beforeEach(async (to) => {
   } else if (auth.role === 'staff' || auth.role === 'manager') {
     // staff / manager が /cast/* に来た場合は拒否
     if (isCast) return { path: '/op/dashboard' }
-    if (auth.role === 'staff' && to.meta.managerOnly) return { path: '/op/dashboard' }
+    if (auth.role === 'staff' && to.meta.managerOnly && !(to.meta.settlement && auth.grants?.includes(to.meta.settlement))) return { path: '/op/dashboard' }
   } else {
     return { path: homeForRole(auth.role) }
   }
@@ -287,6 +290,16 @@ router.beforeEach(async (to) => {
 // ログイン/ログアウト時にキャッシュをリセットするヘルパー
 export function resetAuthCache() {
   authCache = null
+}
+
+export function settlementDate() {
+  return authCache?.businessDate || new Date().toISOString().slice(0, 10)
+}
+
+export function canSettle(key, date) {
+  if (authCache?.isSuperuser || authCache?.role === 'manager') return true
+  return authCache?.role === 'staff' && authCache.grants?.includes(key) &&
+    (!date || date === authCache.businessDate || authCache.grants.includes('correct'))
 }
 
 export function getAuthRole() {
