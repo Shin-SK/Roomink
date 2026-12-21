@@ -8,7 +8,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-IS_PRODUCTION = "DYNO" in os.environ or os.getenv("DJANGO_ENV", "").lower() == "production"
+_deployment_environment = os.getenv("DJANGO_ENV", "").strip().lower()
+IS_STAGING = _deployment_environment == "staging"
+IS_PRODUCTION = "DYNO" in os.environ or _deployment_environment == "production"
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "")
 if IS_PRODUCTION and not SECRET_KEY:
@@ -31,10 +33,29 @@ if CLOUDFLARE_ORIGIN_LOCK_ENABLED and not CLOUDFLARE_ORIGIN_SECRET:
         "CLOUDFLARE_ORIGIN_SECRET is required when CLOUDFLARE_ORIGIN_LOCK_ENABLED=1"
     )
 
-ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0,.ngrok-free.dev,.ngrok-free.app").split(",")
-if "DYNO" in os.environ:
-    ALLOWED_HOSTS.append("roomink-0315e6e58623.herokuapp.com")
-    ALLOWED_HOSTS.append("api.roomink.net")
+_allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "")
+if _allowed_hosts_env:
+    ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()]
+elif IS_STAGING:
+    ALLOWED_HOSTS = (
+        ["api-staging.roomink.net"]
+        if "DYNO" in os.environ
+        else ["localhost", "127.0.0.1", "0.0.0.0", "api-staging.roomink.net"]
+    )
+elif "DYNO" in os.environ:
+    ALLOWED_HOSTS = []
+else:
+    ALLOWED_HOSTS = [
+        "localhost",
+        "127.0.0.1",
+        "0.0.0.0",
+        ".ngrok-free.dev",
+        ".ngrok-free.app",
+    ]
+if "DYNO" in os.environ and not IS_STAGING:
+    for _prod_host in ("roomink-0315e6e58623.herokuapp.com", "api.roomink.net"):
+        if _prod_host not in ALLOWED_HOSTS:
+            ALLOWED_HOSTS.append(_prod_host)
 
 # Heroku / reverse proxy 配下の公開URLを正しく復元する。
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -105,13 +126,28 @@ MIDDLEWARE = [
 
 # --- CORS (Vue dev server etc.) ---
 _cors_env = os.getenv("DJANGO_CORS_ALLOWED_ORIGINS", "")
-CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "https://roomink-0315e6e58623.herokuapp.com",
-    "https://roomink.netlify.app",
-    "https://app.roomink.net",
-]
+if _cors_env:
+    CORS_ALLOWED_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()]
+elif IS_STAGING:
+    CORS_ALLOWED_ORIGINS = (
+        ["https://staging.roomink.net"]
+        if "DYNO" in os.environ
+        else ["http://localhost:5173", "http://127.0.0.1:5173", "https://staging.roomink.net"]
+    )
+elif "DYNO" in os.environ:
+    CORS_ALLOWED_ORIGINS = [
+        "https://roomink-0315e6e58623.herokuapp.com",
+        "https://roomink.netlify.app",
+        "https://app.roomink.net",
+    ]
+else:
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://roomink-0315e6e58623.herokuapp.com",
+        "https://roomink.netlify.app",
+        "https://app.roomink.net",
+    ]
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
     "accept",
@@ -126,14 +162,29 @@ CORS_ALLOW_HEADERS = [
 
 # --- CSRF ---
 _csrf_env = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "")
-CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_env.split(",") if o.strip()] if _csrf_env else [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-if "DYNO" in os.environ:
-    CSRF_TRUSTED_ORIGINS.append("https://roomink-0315e6e58623.herokuapp.com")
-    CSRF_TRUSTED_ORIGINS.append("https://roomink.netlify.app")
-    CSRF_TRUSTED_ORIGINS.append("https://app.roomink.net")
+if _csrf_env:
+    CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_env.split(",") if o.strip()]
+elif IS_STAGING:
+    CSRF_TRUSTED_ORIGINS = (
+        ["https://staging.roomink.net"]
+        if "DYNO" in os.environ
+        else ["http://localhost:5173", "http://127.0.0.1:5173", "https://staging.roomink.net"]
+    )
+elif "DYNO" in os.environ:
+    CSRF_TRUSTED_ORIGINS = []
+else:
+    CSRF_TRUSTED_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+if "DYNO" in os.environ and not IS_STAGING:
+    for _prod_origin in (
+        "https://roomink-0315e6e58623.herokuapp.com",
+        "https://roomink.netlify.app",
+        "https://app.roomink.net",
+    ):
+        if _prod_origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_prod_origin)
 
 # --- Cross-origin cookie settings (for Amplify ↔ App Runner) ---
 if _cors_env or IS_PRODUCTION:
@@ -379,9 +430,8 @@ RESERVATION_LINK_BASE_URL = os.getenv(
 SMS_DUMMY_MODE = os.getenv("SMS_DUMMY_MODE", "0") == "1"
 
 # Staging must be isolated and must never send a real customer SMS by accident.
-_deployment_environment = os.getenv("DJANGO_ENV", "").strip().lower()
 PUBLIC_BOOKING_TEST_CODE = os.getenv("PUBLIC_BOOKING_TEST_CODE", "").strip()
-if _deployment_environment == "staging":
+if IS_STAGING:
     if not FRONTEND_URL or not RESERVATION_LINK_BASE_URL:
         raise ImproperlyConfigured(
             "FRONTEND_URL and RESERVATION_LINK_BASE_URL are required in staging"

@@ -159,7 +159,7 @@ async function onSave() {
 }
 .avatar-menu-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--staging-banner-height, 0px) 0 0 0;
   background: rgba(0,0,0,.4);
   z-index: 1050;
   display: flex;

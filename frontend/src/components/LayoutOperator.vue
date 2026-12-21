@@ -463,7 +463,7 @@ onBeforeUnmount(() => {
 
   .sidebar-backdrop {
     position: fixed;
-    inset: 0;
+    inset: var(--staging-banner-height, 0px) 0 0 0;
     z-index: 999;
     display: block;
     padding: 0;

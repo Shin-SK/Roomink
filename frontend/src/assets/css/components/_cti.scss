@@ -83,7 +83,7 @@ $cti-card-bg-active: color.adjust($cti-warn, $lightness: 38%);
 /* --- サイドバー本体（フロート型・通知パネル） --- */
 .cti-sidebar {
   position: fixed;
-  top: 24px;
+  top: calc(24px + var(--staging-banner-height, 0px));
   right: 24px;
   bottom: 24px;
   width: 420px;
@@ -360,7 +360,7 @@ $cti-card-bg-active: color.adjust($cti-warn, $lightness: 38%);
 /* --- モバイル --- */
 @media (max-width: 576px) {
   .cti-sidebar {
-    top: 16px;
+    top: calc(16px + var(--staging-banner-height, 0px));
     right: 16px;
     bottom: 16px;
     left: 16px;

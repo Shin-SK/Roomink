@@ -61,8 +61,12 @@ function positionPopover(element) {
     left = rect.left - popW - 8
     placement = 'left'
   }
-  let top = rect.top
-  if (top + popH > vh - 8) top = Math.max(8, vh - popH - 8)
+  const bannerOffset = typeof document !== 'undefined'
+    ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--staging-banner-height')) || 0)
+    : 0
+  const minTop = bannerOffset + 8
+  let top = Math.max(minTop, rect.top)
+  if (top + popH > vh - 8) top = Math.max(minTop, vh - popH - 8)
   popoverPos.value = { top, left, placement }
 }
 

@@ -119,7 +119,7 @@ function onCancel() {
 
 .order-entry-popup__header {
   position: sticky;
-  top: 0;
+  top: var(--staging-banner-height, 0px);
   z-index: 10;
   display: flex;
   align-items: center;

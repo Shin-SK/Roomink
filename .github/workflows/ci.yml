@@ -173,8 +173,14 @@ jobs:
           cache: npm
           cache-dependency-path: roomink-work/package-lock.json
 
+      - name: Set up npm 11
+        run: npm install --global npm@11.12.1
+
       - name: Install Roomink Work dependencies
         run: npm ci
+
+      - name: Audit Roomink Work dependencies
+        run: npm audit
 
       - name: Typecheck Roomink Work
         run: npm run typecheck

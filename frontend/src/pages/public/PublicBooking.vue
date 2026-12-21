@@ -590,7 +590,7 @@ async function confirmBooking() {
 }
 .public-header {
   position: sticky;
-  top: 0;
+  top: var(--staging-banner-height, 0px);
   z-index: 20;
   height: 64px;
   padding: 0 max(18px, calc((100vw - 960px) / 2));
@@ -614,8 +614,8 @@ async function confirmBooking() {
 .booking-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 22px; margin-bottom: 18px; box-shadow: 0 8px 28px rgba(15, 23, 42, .055); }
 .booking-card.muted { background: #fbfdfd; }
 .fixed-store { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 11px; background: var(--booking-primary-soft); color: var(--booking-primary-dark); }
-.fixed-store small { font-weight: 700; }
-.fixed-store strong { text-align: right; }
+.fixed-store small { flex-shrink: 0; font-weight: 700; }
+.fixed-store strong { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .section-heading { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 18px; }
 .section-heading > span { width: 29px; height: 29px; flex: 0 0 29px; display: grid; place-items: center; border-radius: 50%; background: var(--booking-primary); color: #fff; font-size: .85rem; font-weight: 900; }
 .section-heading h2 { font-size: 1.05rem; font-weight: 900; margin: 3px 0 3px; }
@@ -642,18 +642,18 @@ async function confirmBooking() {
 .segment-scroller button { min-height: 38px; flex: 0 0 auto; padding: 7px 14px; border-radius: 999px; border: 1px solid #cbdad7; background: #fff; color: #52616d; font-size: .82rem; font-weight: 700; }
 .segment-scroller button.active { color: #fff; background: var(--booking-primary); border-color: var(--booking-primary); }
 .cast-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cast-card { position: relative; min-width: 0; min-height: 118px; padding: 13px 10px; border: 1px solid #dbe4e2; border-radius: 13px; background: #fff; color: inherit; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 7px; }
+.cast-card { position: relative; width: 100%; min-width: 0; max-width: 100%; min-height: 118px; padding: 13px 10px; border: 1px solid #dbe4e2; border-radius: 13px; background: #fff; color: inherit; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 7px; overflow: hidden; }
 .cast-card img, .cast-placeholder { width: 58px; height: 58px; flex: 0 0 58px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: #edf4f2; color: var(--booking-primary); font-size: 1.45rem; }
-.cast-card__content { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.cast-card__content strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .96rem; }
-.cast-card__content small { max-width: 100%; color: #64748b; font-size: .7rem; line-height: 1.35; }
+.cast-card__content { width: 100%; max-width: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.cast-card__content strong { display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .96rem; }
+.cast-card__content small { display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #64748b; font-size: .7rem; line-height: 1.35; }
 .cast-card__content .cast-area { color: var(--booking-primary-dark); font-weight: 800; }
 .cast-card__check { position: absolute; top: 8px; right: 8px; color: var(--booking-primary); font-size: 1.2rem; }
 .cast-card.active, .course-card.active, .option-card.active, .slot-button.active { border-color: var(--booking-primary); background: var(--booking-primary-soft); box-shadow: 0 0 0 2px rgba(42, 157, 143, .12); }
 .course-grid, .option-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-.course-card, .option-card { min-height: 78px; padding: 12px; border: 1px solid #dbe4e2; border-radius: 12px; background: #fff; color: inherit; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.course-card, .option-card { min-width: 0; min-height: 78px; padding: 12px; border: 1px solid #dbe4e2; border-radius: 12px; background: #fff; color: inherit; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow: hidden; }
 .course-card span, .option-card span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.course-card strong, .option-card strong { font-size: .87rem; line-height: 1.35; }
+.course-card strong, .option-card strong { font-size: .87rem; line-height: 1.35; overflow-wrap: anywhere; }
 .course-card small, .option-card small { color: #64748b; font-size: .74rem; }
 .course-card b { flex-shrink: 0; color: var(--booking-primary-dark); font-size: .85rem; }
 .option-card i { flex-shrink: 0; color: var(--booking-primary); font-size: 1.3rem; }
@@ -664,8 +664,8 @@ async function confirmBooking() {
 .empty-message { color: #64748b; background: #f4f8f7; border-radius: 11px; padding: 14px; margin: 0; font-size: .84rem; text-align: center; }
 .summary { background: #f4f8f7; border-radius: 13px; padding: 13px 15px; }
 .summary > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; }
-.summary span { color: #64748b; }
-.summary strong { text-align: right; }
+.summary span { flex-shrink: 0; color: #64748b; }
+.summary strong { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .summary__total { border-top: 1px solid #d8e2e0; margin-top: 5px; padding-top: 12px !important; font-size: 1.15rem; }
 .summary__total strong { color: var(--booking-primary-dark); }
 .confirmation-note { display: flex; align-items: center; gap: 7px; color: #64748b; font-size: .76rem; line-height: 1.5; margin: 13px 2px; }
@@ -679,7 +679,7 @@ async function confirmBooking() {
 @media (min-width: 640px) {
   .cast-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cast-card { flex-direction: row; text-align: left; align-items: center; }
-  .cast-card__content { align-items: flex-start; }
+  .cast-card__content { flex: 1 1 0%; width: auto; align-items: flex-start; }
 }
 @media (max-width: 576px) {
   .public-header { height: 58px; padding: 0 14px; }

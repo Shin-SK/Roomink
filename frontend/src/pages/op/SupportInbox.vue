@@ -197,7 +197,7 @@ onMounted(async () => {
 .support-card p { margin: 8px 0; color: #394d4a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .support-meta { display: flex; flex-wrap: wrap; gap: 10px; color: #71817f; font-size: 11px; }
 .support-meta span { display: flex; align-items: center; gap: 3px; }
-.support-modal { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 15px; background: rgba(14, 32, 30, .46); }
+.support-modal { position: fixed; inset: var(--staging-banner-height, 0px) 0 0 0; z-index: 1200; display: grid; place-items: center; padding: 15px; background: rgba(14, 32, 30, .46); }
 .support-detail { width: min(650px, 100%); max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 15px; background: #fff; }
 .support-detail header, .support-detail footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid #e5eceb; }
 .support-detail header div { display: flex; flex-direction: column; }

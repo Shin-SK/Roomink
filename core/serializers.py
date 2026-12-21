@@ -2155,9 +2155,22 @@ class OrderUpdateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
         if duration == 0 and price:
             raise serializers.ValidationError({"extension_price": "延長時間が0分の場合、料金は0円にしてください"})
         course = data.get("course", instance.course)
-        if course.pk != instance.course_id or duration != instance.extension_duration:
+        course_id = course.pk if course is not None else None
+        if course is not None and (
+            course_id != instance.course_id
+            or duration != instance.extension_duration
+            or (("start" in data or "course" in data) and "end" not in data)
+        ):
             end = start + timedelta(minutes=course.duration + duration)
             data["end"] = end
+        elif course is None and "start" in data and "end" not in data:
+            if instance.start and instance.end and instance.end > instance.start:
+                base_duration = max(
+                    timedelta(0),
+                    (instance.end - instance.start) - timedelta(minutes=instance.extension_duration or 0),
+                )
+                end = start + base_duration + timedelta(minutes=duration)
+                data["end"] = end
 
         for business_date in {
             business_date_for_datetime(instance.start, instance.store.timezone),
@@ -2199,11 +2212,6 @@ class OrderUpdateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
                 "過去営業日の予約へ変更できるのはマネージャーのみです。"
             )
 
-        # course changed → recalc end if not explicitly set
-        if "course" in data and "end" not in data:
-            end = start + timedelta(minutes=data["course"].duration + duration)
-            data["end"] = end
-
         if end <= start:
             raise serializers.ValidationError("終了時刻は開始時刻より後にしてください")
 
@@ -2218,7 +2226,7 @@ class OrderUpdateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
                     raise serializers.ValidationError({"cast": "この時間を担当できるシフトのあるセラピストを選択してください。"})
                 if (instance.room_id is not None and cast.pk == instance.cast_id
                         and start == instance.start
-                        and (course.pk != instance.course_id or duration != instance.extension_duration)):
+                        and (course_id != instance.course_id or duration != instance.extension_duration)):
                     raise serializers.ValidationError("変更後の終了時刻がキャストのシフトを超えます")
                 profile = get_request_profile(request) if request else None
                 if profile is None or profile.role not in (

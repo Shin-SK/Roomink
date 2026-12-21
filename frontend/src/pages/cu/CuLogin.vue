@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { api } from '../../api.js'
 import { resetAuthCache } from '../../router.js'
 import { customerPath, routeStoreSlug } from '../../customerStore.js'
+import { safeInternalNext } from '../../utils/safeInternalNext.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -19,7 +20,7 @@ onMounted(async () => {
   try {
     const me = await api.me()
     const roles = me.roles || [me.role]
-    if (roles.includes('customer')) router.replace(route.query.next || mypagePath)
+    if (roles.includes('customer')) router.replace(safeInternalNext(route.query.next, mypagePath))
   } catch {
     // 未ログイン
   }
@@ -31,7 +32,7 @@ async function onSubmit() {
   try {
     await api.customerLogin(phone.value, password.value, storeSlug)
     resetAuthCache()
-    router.push(route.query.next || mypagePath)
+    router.push(safeInternalNext(route.query.next, mypagePath))
   } catch (e) {
     error.value = e.message || 'ログインに失敗しました'
   } finally {

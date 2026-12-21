@@ -1123,14 +1123,14 @@ onBeforeUnmount(() => {
   }
 }
 
-.schedule-create-drawer { position: fixed; inset: 0 0 0 auto; z-index: 1090; width: min(620px, 48vw); pointer-events: none; }
-.schedule-create-drawer__panel { height: 100dvh; display: flex; flex-direction: column; background: #fff; border-left: 1px solid #dce8e2; box-shadow: -14px 0 40px rgba(21, 53, 45, .18); pointer-events: auto; }
+.schedule-create-drawer { position: fixed; top: var(--staging-banner-height, 0px); right: 0; bottom: 0; left: auto; z-index: 1090; width: min(620px, 48vw); pointer-events: none; }
+.schedule-create-drawer__panel { height: calc(100vh - var(--staging-banner-height, 0px)); height: calc(100dvh - var(--staging-banner-height, 0px)); display: flex; flex-direction: column; background: #fff; border-left: 1px solid #dce8e2; box-shadow: -14px 0 40px rgba(21, 53, 45, .18); pointer-events: auto; }
 .schedule-create-drawer__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 20px; border-bottom: 1px solid #e5eee9; flex-shrink: 0; }
 .schedule-create-drawer__header h5 { margin: 0; font-size: 1rem; }
 .schedule-create-drawer__body { min-height: 0; overflow-y: auto; padding: 18px 20px 30px; }
 
-.allocation-backdrop { position: fixed; inset: 0; z-index: 2100; display: flex; align-items: flex-end; justify-content: center; background: rgba(14, 32, 30, .52); }
-.allocation-panel { width: min(760px, 100%); max-height: min(90dvh, 850px); display: flex; flex-direction: column; background: #fff; border-radius: 18px 18px 0 0; box-shadow: 0 18px 60px rgba(0, 0, 0, .18); }
+.allocation-backdrop { position: fixed; inset: var(--staging-banner-height, 0px) 0 0 0; z-index: 2100; display: flex; align-items: flex-end; justify-content: center; background: rgba(14, 32, 30, .52); }
+.allocation-panel { width: min(760px, 100%); max-height: min(calc(90dvh - var(--staging-banner-height, 0px)), 850px); display: flex; flex-direction: column; background: #fff; border-radius: 18px 18px 0 0; box-shadow: 0 18px 60px rgba(0, 0, 0, .18); }
 .allocation-header, .allocation-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e7eeeb; }
 .allocation-footer { justify-content: flex-end; border-top: 1px solid #e7eeeb; border-bottom: 0; }
 .allocation-body { overflow-y: auto; padding: 18px 20px 24px; }

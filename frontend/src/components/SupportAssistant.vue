@@ -390,7 +390,7 @@ function formatHistoryDate(value) {
 .support-assistant { position: fixed; right: 18px; bottom: 86px; z-index: 1080; }
 .support-launcher { display: flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 12px 17px; color: white; background: var(--rk-primary, #279d91); box-shadow: 0 8px 28px rgba(25, 75, 70, .25); font-weight: 700; }
 .support-launcher i { font-size: 21px; }
-.support-panel { width: min(390px, calc(100vw - 24px)); height: min(620px, calc(100vh - 115px)); display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 1px solid #dce8e6; border-radius: 18px; box-shadow: 0 18px 55px rgba(20, 50, 48, .24); }
+.support-panel { width: min(390px, calc(100vw - 24px)); height: min(620px, calc(100vh - 115px - var(--staging-banner-height, 0px))); display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 1px solid #dce8e6; border-radius: 18px; box-shadow: 0 18px 55px rgba(20, 50, 48, .24); }
 .support-header { display: flex; justify-content: space-between; align-items: center; padding: 15px 16px; color: #fff; background: var(--rk-primary, #279d91); }
 .support-header div { display: flex; flex-direction: column; }
 .support-header .support-header-actions { flex-direction: row; align-items: center; gap: 2px; }
@@ -444,6 +444,6 @@ function formatHistoryDate(value) {
   .support-assistant { right: 10px; bottom: 78px; }
   .support-launcher span { display: none; }
   .support-launcher { width: 49px; height: 49px; justify-content: center; padding: 0; }
-  .support-panel { width: calc(100vw - 20px); height: calc(100vh - 100px); }
+  .support-panel { width: calc(100vw - 20px); height: calc(100vh - 100px - var(--staging-banner-height, 0px)); }
 }
 </style>

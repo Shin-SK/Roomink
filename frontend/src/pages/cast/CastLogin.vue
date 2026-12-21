@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { api } from '../../api.js'
 import { resetAuthCache } from '../../router.js'
+import { safeInternalNext } from '../../utils/safeInternalNext.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -16,7 +17,7 @@ onMounted(async () => {
   try {
     const me = await api.me()
     if (me.role === 'cast') {
-      router.replace(route.query.next || '/cast/mypage')
+      router.replace(safeInternalNext(route.query.next, '/cast/mypage'))
     }
   } catch {
     // 未ログイン
@@ -31,7 +32,7 @@ async function onSubmit() {
     resetAuthCache()
     const me = await api.me()
     if (me.role === 'cast') {
-      router.push(route.query.next || '/cast/mypage')
+      router.push(safeInternalNext(route.query.next, '/cast/mypage'))
     } else {
       error.value = 'キャストアカウントではありません'
     }

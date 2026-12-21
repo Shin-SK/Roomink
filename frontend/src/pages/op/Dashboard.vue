@@ -635,25 +635,54 @@ watch([salesRange, salesDateFrom, salesDateTo], () => {
 .dashboard-attention__row small { color: #64748b; font-size: .72rem; overflow-wrap: anywhere; }
 .dashboard-attention__row .ti-chevron-right { color: #94a3b8; font-size: 0.72rem; }
 
-@media (max-width: 575.98px) {
+@media (max-width: 640px) {
   .dashboard-tabs {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0;
-    margin-inline: -0.25rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-inline: 0;
   }
 
-  .dashboard-tabs .wrap { min-width: 0; }
+  .dashboard-tabs .wrap {
+    min-width: 0;
+    display: flex;
+  }
 
   .dashboard-tabs button {
     width: 100%;
-    min-height: 52px;
-    padding: .45rem .15rem;
-    font-size: clamp(.73rem, 3.1vw, .88rem);
-    line-height: 1.35;
-    white-space: nowrap;
+    min-width: 0;
+    min-height: 46px;
+    padding: 0.5rem 0.625rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #dce6e2;
+    border-radius: 10px;
+    background: #fff;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
+  .dashboard-tabs button.active {
+    border-color: var(--rk-primary);
+    border-bottom-width: 2px;
+    background: #ebf6f1;
+    color: #1f6f63;
+  }
+
+  .dashboard-tabs button.tab-mikakunin.active {
+    border-color: #E65100;
+    border-bottom-width: 2px;
+    background: #fff3eb;
+    color: #c94700;
+  }
+}
+
+@media (max-width: 575.98px) {
   .dashboard-attention { padding: 14px 12px; margin-bottom: 16px; }
   .dashboard-attention__header { margin-bottom: 14px; }
   .dashboard-attention__header h1 { font-size: .92rem; }
