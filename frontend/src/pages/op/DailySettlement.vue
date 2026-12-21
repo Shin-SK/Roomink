@@ -245,18 +245,20 @@ function formatDt(iso) {
         </div>
       </div>
       <div class="card-body">
-        <!-- Date -->
-        <div class="row mb-2">
-          <div class="col-md-4">
-            <input v-model="selectedDate" type="date" class="form-control" />
-          </div>
-          <div v-if="settlementStatus === 'LOCKED'" class="col-md-8 d-flex align-items-center">
-            <small class="text-muted">
-              <i class="ti ti-lock"></i>
-              {{ formatDt(lockedAt) }} に {{ lockedBy || '—' }} が確定
-            </small>
-          </div>
+        <div class="daily-filters">
+          <input v-model="selectedDate" type="date" aria-label="営業日" class="form-control form-control-sm" />
+          <template v-if="!loading">
+            <input type="search" class="form-control form-control-sm" v-model="search" aria-label="名前で検索" placeholder="名前で検索">
+            <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足'],['waiting','確認待ち']]" :key="key"
+              class="btn btn-sm" :class="filter === key ? 'btn-primary' : 'btn-outline-secondary'"
+              :aria-pressed="filter === key" @click="filter = key">{{ label }} {{ people.filter(p => !key || p[key]).length }}</button>
+            <span role="status">{{ visible.length }} / {{ people.length }}人</span>
+          </template>
         </div>
+        <p v-if="settlementStatus === 'LOCKED'" class="small text-muted mb-2">
+          <i class="ti ti-lock"></i>
+          {{ formatDt(lockedAt) }} に {{ lockedBy || '—' }} が確定
+        </p>
         <div v-if="canSettle('manage') && settlementStatus === 'LOCKED'" class="mb-3">
           <label class="form-label small fw-bold" for="settlement-unlock-reason">ロック解除理由</label>
           <textarea
@@ -275,13 +277,6 @@ function formatDt(iso) {
         </div>
 
         <template v-else>
-          <div class="tools">
-            <input type="search" class="form-control form-control-sm" v-model="search" aria-label="名前で検索" placeholder="名前で検索">
-            <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足'],['waiting','確認待ち']]" :key="key"
-              class="btn btn-sm" :class="filter === key ? 'btn-primary' : 'btn-outline-secondary'"
-              :aria-pressed="filter === key" @click="filter = key">{{ label }} {{ people.filter(p => !key || p[key]).length }}</button>
-            <span role="status">{{ visible.length }} / {{ people.length }}人</span>
-          </div>
           <p class="small text-muted mb-2">名前で詳細を表示。<template v-if="canSettle('adjust')">調整金は選択日の未解消分。{{ canSettle('adjust', selectedDate) && settlementStatus === 'OPEN' ? '金額から編集できます。' : '閲覧のみです。' }}</template>
             <template v-if="forecasts.length">投函・持ち帰り・受取不足・現金預りは予約分を含む見込み。決済未設定は「—」。</template>
           </p>
@@ -368,6 +363,20 @@ function formatDt(iso) {
 </template>
 
 <style scoped>
+.card-header .btn-success .ti-lock { color: currentColor; }
+.daily-filters {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin-bottom:.6rem;
+  font-size:.82rem; white-space:nowrap;
+}
+.daily-filters input[type=date] { width:10rem; min-width:0; }
+.daily-filters input[type=search] { flex:1 1 9rem; min-width:0; max-width:18rem; }
+.daily-filters .btn { white-space:nowrap; }
+@media(max-width: 767px) {
+  .daily-filters { gap:.4rem; }
+  .daily-filters input[type=date] { flex:0 0 49%; }
+  .daily-filters input[type=search] { flex:1 1 45%; max-width:none; }
+  .daily-filters .btn { flex:auto; font-size:.76rem; padding:.4rem .25rem; }
+}
 .tools { display:flex; gap:.45rem; align-items:center; flex-wrap:wrap; font-size:.82rem; margin-bottom:.5rem; }
 .tools input,.tools select { width: 12rem; max-width:100%; }
 .list-scroll { max-height: max(45vh, calc(100dvh - 275px)); overflow:auto; border:1px solid #dae3eb; border-radius:.55rem; }
