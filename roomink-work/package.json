@@ -30,6 +30,12 @@
     "typescript": "~6.0.3"
   },
   "overrides": {
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
     "@expo/fingerprint": {
       "minimatch": "^11.0.20"
     },
