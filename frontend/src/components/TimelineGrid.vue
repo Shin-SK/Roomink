@@ -599,11 +599,6 @@ onBeforeUnmount(() => {
                 class="rk-staff-memo"
                 :title="castStaffMemo(cast)"
               >{{ castStaffMemo(cast) }}</div>
-              <div
-                v-if="castDailyMemo(cast)"
-                class="rk-daily-memo"
-                :title="castDailyMemo(cast)"
-              >{{ castDailyMemo(cast) }}</div>
             </div>
           </div>
         </div>
