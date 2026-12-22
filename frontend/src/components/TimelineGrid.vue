@@ -40,6 +40,7 @@ let nowTimer = null
 
 const hoveredCastId = ref(null)
 const pinnedCastId = ref(null)
+const popoverRef = ref(null)
 const popoverPos = ref({ top: 0, left: 0, placement: 'right' })
 let hoverTimeout = null
 
@@ -52,12 +53,11 @@ const visibleOrders = computed(() => (
 function positionPopover(element) {
   const rect = element.getBoundingClientRect()
   const popW = 280
-  const popH = 200
   const vw = window.innerWidth
   const vh = window.innerHeight
   let left = rect.right + 8
   let placement = 'right'
-  if (left + popW > vw - 8) {
+  if (left + popW > vw - 8 && rect.left >= popW + 16) {
     left = rect.left - popW - 8
     placement = 'left'
   }
@@ -65,9 +65,14 @@ function positionPopover(element) {
     ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--staging-banner-height')) || 0)
     : 0
   const minTop = bannerOffset + 8
-  let top = Math.max(minTop, rect.top)
-  if (top + popH > vh - 8) top = Math.max(minTop, vh - popH - 8)
-  popoverPos.value = { top, left, placement }
+  left = Math.max(8, Math.min(left, vw - popW - 8))
+  popoverPos.value = { top: Math.max(minTop, rect.top), left, placement }
+  nextTick(() => {
+    const panel = popoverRef.value
+    if (!panel) return
+    panel.scrollTop = 0
+    popoverPos.value.top = Math.max(minTop, Math.min(rect.top, vh - panel.offsetHeight - 8))
+  })
 }
 
 function onCastEnter(castId, event) {
@@ -567,6 +572,13 @@ onBeforeUnmount(() => {
             >
               <i class="ti ti-user"></i>
             </div>
+            <button
+              v-if="!cast.is_pending_lane && castDailyMemo(cast)"
+              type="button"
+              class="rk-memo-indicator"
+              :aria-label="cast.name + 'の当日メモを表示'"
+              :aria-expanded="visibleCastId === cast.id"
+            ><i class="ti ti-note" aria-hidden="true"></i></button>
             <div class="rk-castcell__text">
               <div class="rk-name-row">
                 <span class="rk-name">{{ cast.name }}</span>
@@ -681,6 +693,7 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <div
         v-if="visibleCast"
+        ref="popoverRef"
         class="rk-castpop"
         :class="`rk-castpop--${popoverPos.placement}`"
         :style="{ top: popoverPos.top + 'px', left: popoverPos.left + 'px' }"
@@ -757,6 +770,39 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.rk-castcell {
+  position: relative;
+}
+
+@media (max-width: 576px) {
+  .rk-castcell .rk-shift-time {
+    font-size: 9px;
+    padding-inline: 2px;
+  }
+}
+
+.rk-memo-indicator {
+  position: absolute;
+  left: 10px;
+  top: 49px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #e6f5f2;
+  color: #116d62;
+  font-size: 16px;
+}
+
+.rk-castpop {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - var(--staging-banner-height, 0px) - 16px);
+  overflow-y: auto;
+}
+
 .is-pending-lane .rk-name {
   white-space: normal;
   overflow: visible;
