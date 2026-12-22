@@ -603,7 +603,7 @@ onBeforeUnmount(() => {
                 v-if="castDailyMemo(cast)"
                 class="rk-daily-memo"
                 :title="castDailyMemo(cast)"
-              ><span class="rk-daily-memo__label">当日メモ</span>{{ castDailyMemo(cast) }}</div>
+              >{{ castDailyMemo(cast) }}</div>
             </div>
           </div>
         </div>
