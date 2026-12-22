@@ -627,6 +627,7 @@ export const api = {
   startLineActivation: () => request('POST', '/op/line-activation/', {}),
 
   // Daily Settlement
+  recordSettlement: body => request('POST', '/op/settlement-ledger/', body),
   getDailySettlement: (date) => request('GET', `/op/daily-settlement/?date=${date}`),
   lockDailySettlement: (body) => request('POST', '/op/daily-settlement/lock/', body),
   unlockDailySettlement: (body) => request('POST', '/op/daily-settlement/unlock/', body),

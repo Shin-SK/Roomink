@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .settlement_ledger import LedgerView
 from . import (
     membership_views,
     operation_group_views,
@@ -245,6 +246,7 @@ urlpatterns = [
     path("cast/shift-request-time-settings/", views.CastShiftRequestTimeSettingsView.as_view(), name="cast-shift-request-time-settings"),
     path("op/csv-import/", views.CsvImportView.as_view(), name="csv-import"),
     path("op/csv-import/template/", views.CsvImportTemplateView.as_view(), name="csv-import-template"),
+    path("op/settlement-ledger/", LedgerView.as_view()),
     path("op/daily-settlement/", views.DailySettlementView.as_view(), name="daily-settlement"),
     path("op/daily-settlement/lock/", views.DailySettlementLockView.as_view(), name="daily-settlement-lock"),
     path("op/daily-settlement/unlock/", views.DailySettlementUnlockView.as_view(), name="daily-settlement-unlock"),

@@ -13,18 +13,22 @@ export function settlementList(sources) {
   }
   return [...people.values()].map(person => {
     const { actual, estimate, envelope, accounting, entry, adjustments } = person
-    const pending = !!estimate?.pending
-    const short = estimate?.shortfall < 0
-    const waiting = !!((accounting && !entry) || (envelope && !envelope.received) || actual?.can_register_by_store)
-    const check = envelope?.needs_reconfirmation || actual?.unrecorded_prior_dates?.length || estimate?.pay < 0
-    const status = pending ? '決済未設定' : short ? '受取不足' : check ? '要確認'
-      : waiting ? '確認待ち' : entry || envelope?.received || actual?.cash_handover_recorded ? '確認済' : '—'
+    const l = person.ledger
+    const alert = l?.missing ? '前日未確定' : l?.opening ? '要照合' : l?.stale ? '要再確認' : l?.unfinished ? '実績待ち'
+      : l?.required && !l.closed ? '実受取待ち' : l?.difference ? '回収差額' : ''
+    const amounts = estimate || (l?.closed ? l : null)
+    const pending = !!amounts?.pending
+    const short = amounts?.shortfall < 0
+    const waiting = !!(alert || (accounting && !entry) || (envelope && !envelope.received) || actual?.can_register_by_store)
+    const check = envelope?.needs_reconfirmation || actual?.unrecorded_prior_dates?.length || amounts?.pay < 0
+    const status = alert || (pending ? '決済未設定' : short ? '受取不足' : check ? '要確認'
+      : waiting ? '確認待ち' : entry || envelope?.received || actual?.cash_handover_recorded ? '確認済' : '—')
     return {
-      ...person, status, waiting, review: !!(pending || short || check), short,
+      ...person, status, waiting, review: !!(alert || pending || short || check), short,
       sales: actual?.total_sales, pay: actual?.compensation, share: settlementStoreShare(actual),
-      net: actual?.net_pay, cash: estimate?.cash, deposit: estimate?.deposit,
-      take: estimate?.take_home, shortage: estimate?.shortfall,
-      adjustment: adjustments.reduce((sum, a) => sum + a.amount, 0)
+      net: actual?.net_pay, cash: amounts?.cash, deposit: amounts?.deposit,
+      take: amounts?.take_home, shortage: amounts?.shortfall,
+      adjustment: l ? l.balance : adjustments.reduce((sum, a) => sum + a.amount, 0)
     }
   })
 }

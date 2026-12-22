@@ -1,5 +1,6 @@
 <script setup>
 import { settlementList, selectPeople } from '../../settlementList.js'
+import SettlementLedger from '../../components/SettlementLedger.vue'
 import DailyAdjustment from '../../components/DailyAdjustment.vue'
 import SettlementForecast from '../../components/SettlementForecast.vue'
 import { canSettle, settlementDate } from '../../router.js'
@@ -16,6 +17,23 @@ const loading = ref(true)
 const error = ref('')
 const route = useRoute()
 const selectedDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(route.query.date || '') ? route.query.date : settlementDate())
+const ledger = ref({})
+const showBalance = computed(() => ledger.value.active || canSettle('adjust'))
+async function toggleLedger() {
+  const kind = ledger.value.enabled ? 'pause' : 'enable'
+  if (!confirm(kind === 'pause' ? 'この店舗の繰越記録を停止し、履歴を残して旧表示へ戻します。' :
+    'この店舗で調整金の繰越を開始します。旧台帳は閲覧のみになります。開始残高は各人の明細で確認してください。')) return
+  try {
+    await api.recordSettlement({ kind, version: ledger.value.revision, date: selectedDate.value, request_id: crypto.randomUUID() })
+    await fetchSettlement()
+  } catch (e) { error.value = e.message }
+}
+async function reloadDetail() {
+  const id = detail.value
+  detailDialog.value?.close()
+  await savedAdjustment()
+  if (active.value && id === detail.value && detailDialog.value) showDetail(id)
+}
 const forecasts = ref([])
 const rows = ref([])
 const envelopeRows = ref([])
@@ -43,6 +61,7 @@ function addAccountingCast() {
   accountingCast.value = ''
 }
 async function refreshAccounting() {
+  if (ledger.value.active) return reloadDetail()
   const date = selectedDate.value
   try {
     const data = await api.getCastAccounting(date)
@@ -74,6 +93,7 @@ async function fetchSettlement() {
   loading.value = true
   error.value = ''
   try {
+    ledger.value = {}
     adjustments.value = []
     rows.value = []
     forecasts.value = []
@@ -84,7 +104,8 @@ async function fetchSettlement() {
     accountingCast.value = ''
     const [data, envelopes, accounting] = await Promise.all([api.getDailySettlement(selectedDate.value), api.getEnvelopeReceipts(selectedDate.value), api.getCastAccounting(selectedDate.value)])
     if (number !== fetchNumber) return
-    adjustments.value = data.open_adjustments || []
+    ledger.value = data.ledger || {}
+    adjustments.value = ledger.value.active ? [] : data.open_adjustments || []
     forecasts.value = data.forecasts || []
     envelopeRows.value = envelopes.rows || []
     accountingRows.value = accounting.rows || []
@@ -158,12 +179,12 @@ const sort = ref('name')
 const direction = ref(1)
 const columns = computed(() => [
   ['name', 'キャスト'], ['status', '状況'],
-  ...(canSettle('adjust') ? [['adjustment', '調整金']] : []),
-  ...(forecasts.value.length ? [['deposit', '投函'], ['take', '持ち帰り'], ['shortage', '受取不足'], ['cash', '現金預り']] : []),
+  ...(showBalance.value ? [['adjustment', '調整金']] : []),
+  ...(forecasts.value.length || ledger.value.active ? [['deposit', '投函'], ['take', '持ち帰り'], ['shortage', '受取不足'], ['cash', '現金預り']] : []),
   ['sales', '売上'], ['pay', '報酬'], ['share', '店落ち'], ['net', '当日差引']
 ])
 const people = computed(() => settlementList({
-  actual: rows.value, estimate: forecasts.value, accounting: accountingCards.value,
+  ledger: ledger.value.people || [], actual: rows.value, estimate: forecasts.value, accounting: accountingCards.value,
   entry: accountingRows.value, envelope: envelopeRows.value, adjustments: adjustments.value
 }))
 const visible = computed(() => selectPeople(people.value, search.value, filter.value, sort.value, direction.value))
@@ -277,7 +298,11 @@ function formatDt(iso) {
         </div>
 
         <template v-else>
-          <p class="small text-muted mb-2">名前で詳細を表示。<template v-if="canSettle('adjust')">調整金は選択日の未解消分。{{ canSettle('adjust', selectedDate) && settlementStatus === 'OPEN' ? '金額から編集できます。' : '閲覧のみです。' }}</template>
+          <div v-if="ledger.manager && accountingMode && selectedDate === settlementDate()" class="mb-2 text-end">
+            <button class="btn btn-sm btn-outline-secondary" @click="toggleLedger">{{ ledger.enabled ? '繰越を停止' : '調整金の繰越を開始' }}</button>
+          </div>
+          <p v-if="ledger.active" class="small">調整金は本人の残高です。不足はマイナス。金額から実受取・直接払い・履歴を確認できます。</p>
+          <p v-else class="small text-muted mb-2">名前で詳細を表示。<template v-if="canSettle('adjust')">調整金は選択日の未解消分。{{ canSettle('adjust', selectedDate) && settlementStatus === 'OPEN' ? '金額から編集できます。' : '閲覧のみです。' }}</template>
             <template v-if="forecasts.length">投函・持ち帰り・受取不足・現金預りは予約分を含む見込み。決済未設定は「—」。</template>
           </p>
           <div v-if="visible.length" ref="scroller" class="list-scroll" tabindex="0" role="region" aria-label="日給一覧の明細表">
@@ -294,12 +319,13 @@ function formatDt(iso) {
                 <tr v-for="p in visible" :key="p.id">
                   <td><button class="person" :title="p.name" @click="showDetail(p.id)">{{ p.name }} ›</button></td>
                   <td :class="p.short ? 'text-danger' : p.review ? 'attention' : 'text-muted'">{{ p.status }}</td>
-                  <td v-if="canSettle('adjust')">
+                  <td v-if="ledger.active"><button v-if="p.ledger" class="adjust" @click="showDetail(p.id)">{{ p.ledger.opening ? '要照合' : yen(p.adjustment) }}</button><span v-else>—</span></td>
+                  <td v-else-if="canSettle('adjust')">
                     <button v-if="canSettle('adjust', selectedDate) && settlementStatus === 'OPEN'" class="adjust"
                       :aria-label="p.name + 'の調整金 ' + yen(p.adjustment)" @click="editing = p">{{ yen(p.adjustment) }}</button>
                     <span v-else>{{ yen(p.adjustment) }}</span>
                   </td>
-                  <td v-for="[key] in columns.slice(canSettle('adjust') ? 3 : 2)" :key="key"
+                  <td v-for="[key] in columns.slice(showBalance ? 3 : 2)" :key="key"
                     :class="{ estimate: ['deposit','take','shortage','cash'].includes(key), 'text-danger': p[key] < 0 }">{{ yen(p[key]) }}</td>
                 </tr>
               </tbody>
@@ -332,6 +358,7 @@ function formatDt(iso) {
               <strong>{{ active.name }} ／ {{ selectedDate }}</strong>
               <button class="btn btn-sm btn-light" @click="detailDialog.close()">閉じる</button>
             </div>
+            <SettlementLedger v-if="active.ledger" :row="active.ledger" :date="selectedDate" @saved="reloadDetail" />
             <SettlementForecast v-if="active.estimate" :row="active.estimate" :date="selectedDate" operator />
             <div v-if="active.actual" class="small mb-3">
               <strong>当日実績　{{ active.actual.shift }} ／ {{ active.actual.order_count }}件</strong>

@@ -2311,6 +2311,34 @@ class CastCheckoutExpenseSnapshot(models.Model):
         return f"{self.checkout} {self.name} ¥{self.amount}"
 
 
+class SettlementEntry(models.Model):
+    """Append-only store switches and cast cash movements. Corrections post a difference."""
+    store = models.ForeignKey(Store, on_delete=models.CASCADE)
+    cast = models.ForeignKey(Cast, null=True, on_delete=models.CASCADE)
+    date = models.DateField()
+    kind = models.CharField(max_length=12)
+    amount = models.BigIntegerField(default=0)
+    delta = models.BigIntegerField(default=0)
+    reason = models.CharField(max_length=500, blank=True)
+    source = models.JSONField(default=dict)
+    replaces = models.OneToOneField("self", null=True, on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    request_id = models.UUIDField()
+    signature = models.CharField(max_length=64)
+
+    class Meta:
+        indexes = [models.Index(fields=["store", "cast", "date"])]
+        constraints = [
+            models.UniqueConstraint(fields=["store", "request_id"], name="settlement_request_once"),
+            models.UniqueConstraint(fields=["store", "cast"], condition=models.Q(kind="opening"),
+                                    name="one_settlement_opening"),
+            models.UniqueConstraint(fields=["store", "cast", "date"], condition=models.Q(kind="close"),
+                                    name="one_settlement_close"),
+        ]
+
+
+
 class CastAdjustment(models.Model):
     """調整金台帳（Phase 3-E）。退勤精算や日々の運用で発生する調整金の未解消/解消管理のみを行う。
     給与確定・支払い処理・退勤提出の給与計算には一切接続しない。"""

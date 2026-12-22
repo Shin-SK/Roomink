@@ -36,6 +36,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import Dial, VoiceResponse
+from .settlement_ledger import ledger, public_ledger, switch
 from .settlement_access import SettlementAccess, SettlementWriteLock, grants, require_grant, today as settlement_today
 from .store_access import (
     get_request_profile,
@@ -2237,7 +2238,8 @@ class CastCheckoutView(APIView):
         from .accounting_views import latest_unpaid
         result = {
             "date": today.isoformat(),
-            "forecasts": [] if current_day in locked else _settlement_forecasts(cast.store, current_day, cast),
+            "forecasts": (forecasts := [] if current_day in locked else _settlement_forecasts(cast.store, current_day, cast)),
+            "ledger": ledger(cast.store, current_day, [], forecasts, cast),
             "settlement_mode": "DEFERRED" if deferred else "LEGACY",
             "confirmed_unpaid": latest_unpaid(cast, today) if deferred else None,
             "current_business_date": current_day.isoformat(),
@@ -4596,6 +4598,14 @@ class CastAdjustmentViewSet(SettlementWriteLock, viewsets.ModelViewSet):
         .select_related("cast", "created_by", "resolved_by", "source_checkout", "source_order")
         .order_by("-date", "-created_at")
     )
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            gate = switch(get_user_store(request))
+            if gate and gate.kind == "enable":
+                from rest_framework.exceptions import ValidationError
+                raise ValidationError("繰越利用中は日給一覧から調整金を記録してください。")
+
     serializer_class = CastAdjustmentSerializer
     filterset_fields = {
         "date": ["exact", "gte", "lte"],
@@ -8196,15 +8206,19 @@ class DailySettlementView(APIView):
             d,
             allocation_amounts_fn=_allocation_amounts,
         )
+        forecasts = [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d)
+        state = public_ledger(ledger(store, d, payload.get("rows", []), forecasts))
+        state["manager"] = getattr(get_request_profile(request), "role", "") == "manager"
         return Response({
             **payload,
+            "ledger": state,
             "open_adjustments": [
                 dict(id=a.pk, cast_id=a.cast_id, cast_name=a.cast.name, amount=a.amount,
                      title=a.title, updated_at=a.updated_at.isoformat())
                 for a in CastAdjustment.objects.filter(store=store, cast__store=store, date=d,
                     status=CastAdjustment.Status.OPEN).select_related("cast").order_by("pk")
             ] if "adjust" in grants(request.user, store) else [],
-            "forecasts": [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d),
+            "forecasts": forecasts,
         })
 
 
@@ -8246,6 +8260,10 @@ class DailySettlementLockView(APIView):
                 d,
                 allocation_amounts_fn=_allocation_amounts,
             )
+            state = ledger(store, d, live_data.get("rows", []), [])
+            if any(r["required"] and (not r["closed"] or r["stale"] or r["missing"] or r["unfinished"])
+                   for r in state["people"]):
+                return Response({"detail": "未確定の予約・前営業日・実受取額を確認してください。"}, status=409)
             snapshot = {
                 "date": date_str,
                 "rows": live_data.get("rows", []),
