@@ -28,6 +28,8 @@ export function settlementList(sources) {
       sales: actual?.total_sales, pay: actual?.compensation, share: settlementStoreShare(actual),
       net: actual?.net_pay, cash: amounts?.cash, deposit: amounts?.deposit,
       take: amounts?.take_home, shortage: amounts?.shortfall,
+      refund: l?.refunds?.reduce((total, month) => total + month.amount, 0),
+      due: l?.refunds?.some(m => m.due && m.amount > 0),
       adjustment: l ? l.balance : adjustments.reduce((sum, a) => sum + a.amount, 0)
     }
   })

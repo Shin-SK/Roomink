@@ -560,6 +560,9 @@ function formatMonthDay(dateStr) {
 
         <div v-if="!checkoutLoadError && checkoutData?.ledger?.active" class="alert alert-light border">
           調整金残高　<strong>{{ checkoutData.ledger.balance == null ? '確認中' : formatYen(checkoutData.ledger.balance) }}</strong>（不足はマイナス）
+          <div v-for="m in checkoutData.ledger.refunds" :key="m.month" class="small mt-2">
+            {{ m.month }}分　{{ m.due ? '未返金' : '翌月返金予定' }} {{ formatYen(m.amount) }} ／ 返金済み {{ formatYen(m.accrued - m.amount) }}
+          </div>
           <div v-if="checkoutData.ledger.missing" class="text-danger">{{ checkoutData.ledger.missing }} の精算を店舗にご確認ください。</div>
         </div>
         <SettlementForecast v-if="!checkoutLoadError && checkoutData?.forecasts?.length"

@@ -154,6 +154,89 @@ class LedgerTests(TestCase):
             cast=self.cast.pk, date=str(self.day), amount=10, title="旧台帳"), format="json").status_code, 400)
 
 
+    def start_rounding(self):
+        self.assertFalse(self.state()["rounding"])
+        self.post("round_on", version=0, gate=self.state()["revision"])
+        self.order.course_price = 30000
+        self.order.total_price = 30300
+        self.order.save()
+        self.fixed.amount = 0
+        self.fixed.save()
+        self.cast.course_back_rate = 85
+        self.cast.option_back_rate = 0
+        self.cast.save()
+
+    def test_deposit_cap_and_exact_yen(self):
+        for cash in (0, 1, 999, 1000, 1001, 30300, 60000):
+            for pay in (-1, 0, 1, 201, 1000, 25500, 32000, 60001):
+                for balance in (-23000, 0, 300):
+                    result = split_cash(balance, cash, pay, True)
+                    raw = max(0, min(cash, cash - pay + balance))
+                    expected = min(cash, ((raw + 999) // 1000) * 1000)
+                    self.assertEqual(result["deposit"], expected)
+                    self.assertEqual(result["take_home"], cash - expected)
+                    self.assertEqual(result["rounding_amount"], expected - raw)
+                    self.assertEqual(result["shortfall"], min(balance + cash - pay, 0))
+
+    def test_separate_month_and_refund_retry(self):
+        self.start_rounding()
+        row = self.row()
+        self.assertEqual((row["pay"], row["deposit"], row["take_home"], row["suggested"]),
+                         (25500, 5000, 25300, 200))
+        self.post("close", 25300, 400)
+        self.post("close", 25300, 400, extra=201)
+        self.post("close", 25300, extra=200)
+        self.assertEqual(self.row()["balance"], 0)
+        self.post("refund", 200, 400, month="2026-10")
+        next_day = self.day + timedelta(days=30)
+        self.clock.return_value = next_day
+        args = dict(date=str(next_day), month="2026-10")
+        self.post("refund", 200, 400, **args)
+        result = self.manager_client.post("/api/op/daily-settlement/lock/", {"date": str(self.day)}, format="json")
+        self.assertEqual(result.status_code, 200)
+        self.post("round_off", date=str(next_day), version=self.state(next_day)["policy_version"],
+                  gate=self.state()["revision"])
+        self.assertTrue(self.state()["rounding"])
+        self.assertFalse(self.state(next_day)["rounding"])
+        self.post("refund", 201, 400, **args)
+        data = self.post("refund", 100, **args)
+        self.post(**data)
+        entry = self.row(next_day)["history"][0]
+        self.post("correct", 200, target=entry["id"], date=str(next_day))
+        self.post("refund", 1, 400, **args)
+        self.post("correct", 25500, 400, target=self.row()["closed"], extra=0)
+        self.assertEqual(self.row(next_day)["refunds"][0]["amount"], 0)
+        self.assertEqual(self.row(next_day)["balance"], 0)
+
+    def test_real_shortfall_and_rounding_correction(self):
+        self.start_rounding()
+        self.post("close", 25000, extra=200)
+        self.assertEqual(self.row()["balance"], -300)
+        self.post("correct", 25400, extra=100, target=self.row()["closed"])
+        self.assertEqual(self.row()["balance"], 0)
+        self.assertEqual(self.row()["refunds"][0]["amount"], 100)
+        self.post("correct", 25500, extra=0, target=self.row()["closed"])
+        self.assertEqual(self.row()["balance"], 0)
+        self.assertEqual(self.row()["refunds"], [])
+        from django.db.models.deletion import ProtectedError
+        with self.assertRaises(ProtectedError):
+            self.cast.delete()
+
+
+    def test_rounding_switch_scope_and_stale_form(self):
+        from .models import Store
+        from .settlement_ledger import rounding_policy
+        before = self.row()["version"]
+        gate = self.state()["revision"]
+        self.post("round_on", version=0, gate=gate)
+        self.assertIsNone(rounding_policy(Store.objects.create(name="他店"), self.day))
+        self.assertIsNone(rounding_policy(self.store, self.day - timedelta(days=1)))
+        self.post("close", 9000, 409, version=before)
+        self.post("close", 9000, extra=0)
+        self.post("round_off", status=409, version=self.state()["policy_version"], gate=gate)
+        self.assertTrue(self.state()["rounding"])
+
+
     def test_cash_identity(self):
         self.assertEqual(split_cash(-23000, 60000, 32000),
                          dict(take_home=55000, deposit=5000, shortfall=0))

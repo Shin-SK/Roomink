@@ -3747,7 +3747,7 @@ class CastViewSet(viewsets.ModelViewSet):
                 self.perform_destroy(locked_instance)
         except ProtectedError:
             return Response(
-                {"detail": "このキャストは予約やシフトで使用されているため削除できません"},
+                {"detail": "予約・シフト・精算履歴などがあるため、このキャストは削除できません。"},
                 status=status.HTTP_409_CONFLICT,
             )
         return Response(status=status.HTTP_204_NO_CONTENT)

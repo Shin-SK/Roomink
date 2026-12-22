@@ -2314,9 +2314,11 @@ class CastCheckoutExpenseSnapshot(models.Model):
 class SettlementEntry(models.Model):
     """Append-only store switches and cast cash movements. Corrections post a difference."""
     store = models.ForeignKey(Store, on_delete=models.CASCADE)
-    cast = models.ForeignKey(Cast, null=True, on_delete=models.CASCADE)
+    cast = models.ForeignKey(Cast, null=True, on_delete=models.PROTECT)
     date = models.DateField()
     kind = models.CharField(max_length=12)
+    refund_month = models.DateField(null=True)
+    refund_delta = models.IntegerField(default=0, db_default=0)
     amount = models.BigIntegerField(default=0)
     delta = models.BigIntegerField(default=0)
     reason = models.CharField(max_length=500, blank=True)

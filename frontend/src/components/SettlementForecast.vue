@@ -17,6 +17,7 @@ const yen = amount => Number(amount).toLocaleString('ja-JP') + '円'
       <div><dt>金庫への投函額</dt><dd>{{ yen(row.deposit) }}</dd></div>
       <div><dt>現金の持ち帰り額</dt><dd>{{ yen(row.take_home) }}</dd></div>
     </dl>
+    <p v-if="row.rounding_amount" class="mb-2">投函の切り上げ分 {{ yen(row.rounding_amount) }} は翌月返金{{ row.settled ? '分' : '予定' }}です。</p>
     <p v-if="row.shortfall < 0" class="text-danger fw-bold mb-2">受取不足 {{ yen(row.shortfall) }}（見込み）</p>
     <p v-if="row.pay < 0" class="text-danger mb-2">雑費が報酬を超えています。投函前に店舗へご確認ください。</p>
     <div class="small">予約売上 {{ yen(row.sales) }} ／ 雑費控除後の報酬 {{ yen(row.pay) }}</div>

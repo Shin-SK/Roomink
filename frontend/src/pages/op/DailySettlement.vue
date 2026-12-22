@@ -19,6 +19,17 @@ const route = useRoute()
 const selectedDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(route.query.date || '') ? route.query.date : settlementDate())
 const ledger = ref({})
 const showBalance = computed(() => ledger.value.active || canSettle('adjust'))
+async function toggleRounding() {
+  const kind = ledger.value.rounding ? 'round_off' : 'round_on'
+  if (!confirm(kind === 'round_on' ? '本営業日から投函額を千円単位に切り上げます。確認した端数は翌月返金として別に集計します。' :
+    '本営業日から切り上げを停止します。既存の返金残高と履歴は残ります。')) return
+  try {
+    await api.recordSettlement({ kind, gate: ledger.value.revision, version: ledger.value.policy_version,
+      date: selectedDate.value, request_id: crypto.randomUUID() })
+    await fetchSettlement()
+  } catch (e) { error.value = e.message }
+}
+const hasRefunds = computed(() => ledger.value.people?.some(r => r.refunds?.some(m => m.amount)))
 async function toggleLedger() {
   const kind = ledger.value.enabled ? 'pause' : 'enable'
   if (!confirm(kind === 'pause' ? 'この店舗の繰越記録を停止し、履歴を残して旧表示へ戻します。' :
@@ -32,7 +43,7 @@ async function reloadDetail() {
   const id = detail.value
   detailDialog.value?.close()
   await savedAdjustment()
-  if (active.value && id === detail.value && detailDialog.value) showDetail(id)
+  if (detailDialog.value && people.value.some(p => p.id === id)) showDetail(id)
 }
 const forecasts = ref([])
 const rows = ref([])
@@ -180,6 +191,7 @@ const direction = ref(1)
 const columns = computed(() => [
   ['name', 'キャスト'], ['status', '状況'],
   ...(showBalance.value ? [['adjustment', '調整金']] : []),
+  ...(hasRefunds.value ? [['refund', '未返金']] : []),
   ...(forecasts.value.length || ledger.value.active ? [['deposit', '投函'], ['take', '持ち帰り'], ['shortage', '受取不足'], ['cash', '現金預り']] : []),
   ['sales', '売上'], ['pay', '報酬'], ['share', '店落ち'], ['net', '当日差引']
 ])
@@ -299,7 +311,16 @@ function formatDt(iso) {
 
         <template v-else>
           <div v-if="ledger.manager && accountingMode && selectedDate === settlementDate()" class="mb-2 text-end">
+            <button v-if="ledger.active" class="btn btn-sm btn-outline-primary me-2"
+              :disabled="settlementStatus === 'LOCKED' || ledger.people.some(r => r.closed)" @click="toggleRounding">
+              千円切り上げを{{ ledger.rounding ? '停止' : '開始' }}
+            </button>
             <button class="btn btn-sm btn-outline-secondary" @click="toggleLedger">{{ ledger.enabled ? '繰越を停止' : '調整金の繰越を開始' }}</button>
+          </div>
+          <div v-if="ledger.active" class="small mb-2">
+            投函の千円切り上げ　{{ ledger.rounding ? 'オン' : 'オフ' }}（本日の最初の実受取確認前に変更可）
+            <button v-if="hasRefunds" class="btn btn-sm ms-2" :class="filter === 'due' ? 'btn-primary' : 'btn-outline-primary'"
+              @click="filter = filter === 'due' ? '' : 'due'">返金対象 {{ people.filter(p => p.due).length }}人</button>
           </div>
           <p v-if="ledger.active" class="small">調整金は本人の残高です。不足はマイナス。金額から実受取・直接払い・履歴を確認できます。</p>
           <p v-else class="small text-muted mb-2">名前で詳細を表示。<template v-if="canSettle('adjust')">調整金は選択日の未解消分。{{ canSettle('adjust', selectedDate) && settlementStatus === 'OPEN' ? '金額から編集できます。' : '閲覧のみです。' }}</template>

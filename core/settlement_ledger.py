@@ -20,12 +20,23 @@ from .store_access import get_user_store
 
 
 def switch(store):
-    return SettlementEntry.objects.filter(store=store, cast=None).order_by("-pk").first()
+    return SettlementEntry.objects.filter(store=store, cast=None, kind__in=("enable", "pause")).order_by("-pk").first()
 
 
-def split_cash(balance, cash, pay):
+def rounding_policy(store, day):
+    return SettlementEntry.objects.filter(store=store, cast=None, date__lte=day,
+                                          kind__in=("round_on", "round_off")).order_by("-pk").first()
+
+
+def split_cash(balance, cash, pay, rounding=False):
     take = min(cash, max(0, pay - balance))
-    return dict(take_home=take, deposit=cash - take, shortfall=min(0, balance + take - pay))
+    deposit = cash - take
+    extra = min(take, (-deposit) % 1000) if rounding else 0
+    result = dict(take_home=take - extra, deposit=deposit + extra,
+                  shortfall=min(0, balance + take - pay))
+    if rounding:
+        result["rounding_amount"] = extra
+    return result
 
 
 def ledger(store, day, rows, forecasts, person=None):
@@ -35,6 +46,9 @@ def ledger(store, day, rows, forecasts, person=None):
     if not result["enabled"] or day < gate.date:
         return result
     result["active"] = True
+    policy = rounding_policy(store, day)
+    result.update(rounding=bool(policy and policy.kind == "round_on"),
+                  policy_version=policy.pk if policy else 0)
     casts = Cast.objects.filter(store=store, is_booking_queue=False)
     if person:
         casts = casts.filter(pk=person.pk)
@@ -42,6 +56,17 @@ def ledger(store, day, rows, forecasts, person=None):
     events = SettlementEntry.objects.filter(store=store, cast_id__in=names)
     totals = {r["cast_id"]: r for r in events.values("cast_id").annotate(
         balance=Sum("delta", filter=Q(date__lte=day)), last=Max("id"))}
+    refunds = defaultdict(list)
+    for group in events.filter(refund_month__isnull=False, date__lte=day).values(
+            "cast_id", "refund_month").annotate(
+                outstanding=Sum("refund_delta"),
+                accrued=Sum("refund_delta", filter=Q(source__type="close"))).order_by("refund_month"):
+        if not group["accrued"] and not group["outstanding"]:
+            continue
+        month = group["refund_month"]
+        refunds[group["cast_id"]].append(dict(
+            month=month.strftime("%Y-%m"), amount=group["outstanding"], accrued=group["accrued"] or 0,
+            due=month < day.replace(day=1)))
     entries = defaultdict(list)
     replaced = set()
     for e in events.filter(Q(date=day) | Q(kind="opening")).select_related("actor").order_by("pk"):
@@ -90,38 +115,47 @@ def ledger(store, day, rows, forecasts, person=None):
         unfinished = any(status != "DONE" or method == Order.PaymentMethod.UNSET for _, status, method in items)
         required = bool(items or pay or closed)
         basis = dict(type="close", cash=cash, pay=pay, orders=items)
-        stale = bool(closed and closed.source != basis) if not person else False
+        rounding = closed.source.get("rounding", False) if closed else result["rounding"]
+        stale = bool(closed and any(closed.source[k] != v for k, v in basis.items())) if not person else False
+        monthly = refunds[cid]
         balance = totals.get(cid, {}).get("balance") or 0
-        before = balance - (closed.amount - closed.source["pay"] if closed else 0)
-        projection = split_cash(before, cash, pay)
+        saved_extra = closed.source.get("extra", 0) if closed else 0
+        before = balance - (closed.amount + saved_extra - closed.source["pay"] if closed else 0)
+        # A later direct payment must not change the basis for correcting a confirmed deposit.
+        base = closed.source.get("before", before) if closed else before
+        projection = split_cash(base, cash, pay, rounding)
+        suggested = projection.get("rounding_amount", 0)
         if closed:
-            projection.update(deposit=cash - closed.amount, take_home=closed.amount, shortfall=min(balance, 0))
+            projection.update(rounding_amount=saved_extra, deposit=cash - closed.amount, take_home=closed.amount, shortfall=min(balance, 0))
         if cid in estimates:
             forecast = estimates[cid]
             forecast.update(carry=before, hold=bool(missing or opening), settled=bool(closed))
             if missing or opening:
                 forecast.update(deposit=None, take_home=None, shortfall=None)
             elif closed:
-                forecast.update(deposit=closed.source["cash"] - closed.amount,
+                forecast.update(rounding_amount=saved_extra, deposit=closed.source["cash"] - closed.amount,
                                 take_home=closed.amount, shortfall=min(balance, 0))
             elif not forecast["pending"]:
-                forecast.update(split_cash(before, forecast["cash"], forecast["pay"]))
+                forecast.update(split_cash(before, forecast["cash"], forecast["pay"], rounding))
         if person:
+            result["refunds"] = monthly
             result["balance"] = None if opening else balance
             result["missing"] = str(missing) if missing else None
             continue
-        if not (required or opening or balance or history or cid in actual or missing or cid in estimates):
+        if not (required or opening or balance or any(m["amount"] for m in monthly) or history or cid in actual or missing or cid in estimates):
             continue
         received = collected.get(cid)
         result["people"].append(dict(
-            cast_id=cid, cast_name=name, balance=balance, before=before, opening=opening,
+            cast_id=cid, cast_name=name, balance=balance, before=base, opening=opening,
+            refunds=monthly, rounding=rounding, suggested=suggested,
             legacy=sum(v for _, v in legacy[cid]), accounting=prior.get(cid),
             missing=str(missing) if missing else None, unfinished=unfinished, required=required,
             stale=stale, closed=closed.pk if closed else None, cash=cash, pay=pay, **projection,
             difference=received - projection["deposit"] if received is not None and closed else None,
-            version=digest([gate.pk, cid, str(day), old, basis, totals.get(cid), missing, day in locked]),
+            version=digest([gate.pk, result["policy_version"], cid, str(day), old, basis, totals.get(cid), missing, day in locked]),
             history=[dict(id=e.pk, date=str(e.date), kind=e.kind, type=e.source["type"], reason=e.reason,
-                          amount=e.amount, delta=e.delta, replaces=e.replaces_id, current=e.pk not in replaced,
+                          amount=e.amount, delta=e.delta, extra=e.source.get("extra", 0),
+                          month=e.refund_month.strftime("%Y-%m") if e.refund_month else None, replaces=e.replaces_id, current=e.pk not in replaced,
                           actor=e.actor.get_username() if e.actor else "—", at=e.created_at.isoformat())
                      for e in reversed(history) if e.date == day or e.kind == "opening"],
             _basis=basis, _old=old))
@@ -157,8 +191,8 @@ class LedgerView(SettlementWriteLock, APIView):
         except (TypeError, ValueError):
             raise ValidationError("営業日と操作IDを確認してください。")
         kind = data.get("kind")
-        rights = {"opening": "adjust", "close": "confirm", "payment": "pay", "correct": "correct"}
-        if kind in ("enable", "pause"):
+        rights = {"opening": "adjust", "close": "confirm", "payment": "pay", "refund": "pay", "correct": "correct"}
+        if kind in ("enable", "pause", "round_on", "round_off"):
             _require_manager(request)
         elif isinstance(kind, str) and kind in rights:
             require_grant(request, rights[kind])
@@ -175,7 +209,14 @@ class LedgerView(SettlementWriteLock, APIView):
             raise ValidationError("未来の営業日は確定できません。")
         fields = dict(store=store, actor=request.user, date=day, kind=kind, request_id=key, signature=signature)
         locked = DailySettlement.objects.filter(store=store, date=day, status="LOCKED").exists()
-        if kind in ("enable", "pause"):
+        if kind in ("round_on", "round_off"):
+            policy = rounding_policy(store, day)
+            if (not gate or gate.kind != "enable" or day != now or locked or
+                    type(data.get("version")) is not int or data["version"] != (policy.pk if policy else 0)
+                    or type(data.get("gate")) is not int or data.get("gate") != gate.pk or (policy and policy.kind == kind)
+                    or events.filter(date=day, kind="close").exists()):
+                return conflict()
+        elif kind in ("enable", "pause"):
             if type(data.get("version")) is not int or data.get("version") != (gate.pk if gate else 0) or (gate and gate.kind == kind):
                 return conflict()
             if kind == "enable" and (day != now or not uses_deferred_settlement(store, day) or
@@ -211,7 +252,7 @@ class LedgerView(SettlementWriteLock, APIView):
                 require_grant(request, "correct")
             if row["opening"] != (kind == "opening"):
                 return conflict()
-            if (kind in ("opening", "payment", "correct") or
+            if (kind in ("opening", "payment", "refund", "correct") or
                     (action == "close" and amount > max(0, row["pay"] - row["before"]))) and not reason.strip():
                 raise ValidationError("確認理由を入力してください。")
             source = dict(type=action)
@@ -226,11 +267,39 @@ class LedgerView(SettlementWriteLock, APIView):
                 if not 0 <= amount <= row["cash"]:
                     raise ValidationError("実受取は現金預りの範囲で入力してください。別払いは直接払いで記録します。")
                 source = row["_basis"]
-                delta -= row["pay"]
+                extra = data.get("extra", 0)
+                capacity = min(row["suggested"], max(0, row["pay"] - row["before"] - amount),
+                               row["cash"] - amount)
+                if (type(extra) is not int or not 0 <= extra <= capacity or
+                        (row["rounding"] and row["suggested"] and "extra" not in data)):
+                    raise ValidationError("翌月返金に分ける端数を確認してください。")
+                source.update(rounding=row["rounding"], extra=extra, before=row["before"])
+                delta += extra - row["pay"]
+                fields.update(refund_month=day.replace(day=1) if extra or (target and target.refund_month) else None,
+                              refund_delta=extra - (target.source.get("extra", 0) if target else 0))
+            elif action == "refund":
+                require_grant(request, "pay")
+                month = target.refund_month if target else None
+                if not target:
+                    month = next((date.fromisoformat(m["month"] + "-01") for m in row["refunds"]
+                                  if m["month"] == data.get("month") and m["due"]), None)
+                if (not month or month >= day.replace(day=1) or amount < 0 or
+                        (not target and (day != now or not amount))):
+                    raise ValidationError("前月以前の未返金分を本日付で記録してください。")
+                locked_days = DailySettlement.objects.filter(store=store, status="LOCKED").values("date")
+                if events.filter(cast_id=cid, refund_month=month, kind="close").exclude(date__in=locked_days).exists():
+                    raise ValidationError("対象月の営業日を確定してから返金してください。")
+                fields.update(refund_month=month, refund_delta=(target.amount if target else 0) - amount)
+                delta = 0
             elif amount < 0 or (not target and (not amount or amount > -row["balance"] or day != now)):
                 raise ValidationError("直接払いは本日の不足額以内で入力してください。")
-            if target:
-                delta -= target.amount - target.source.get("pay", 0)
+            if fields.get("refund_delta", 0) < 0:
+                remaining = events.filter(cast_id=cid, refund_month=fields["refund_month"]).aggregate(
+                    total=Sum("refund_delta"))["total"] or 0
+                if remaining + fields["refund_delta"] < 0:
+                    raise ValidationError("返金済みの額を確認してください。未返金額を超えています。")
+            if target and action != "refund":
+                delta -= target.amount + target.source.get("extra", 0) - target.source.get("pay", 0)
             fields.update(cast_id=cid, amount=amount, delta=delta, reason=reason.strip(),
                           source=source, replaces=target)
         return Response({"id": SettlementEntry.objects.create(**fields).pk})
