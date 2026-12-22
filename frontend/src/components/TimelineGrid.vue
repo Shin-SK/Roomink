@@ -1,4 +1,5 @@
 <script setup>
+import { localGridPoint } from '../operatorDisplay.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 const props = defineProps({
@@ -474,9 +475,7 @@ function onGridClick(ev) {
   const hourW = readVar('--rk-col-w', 120)
   const rowH = readVar('--rk-row-hour-h', 80)
 
-  const rect = gridRef.value.getBoundingClientRect()
-  const x = ev.clientX - rect.left
-  const y = ev.clientY - rect.top
+  const { x, y } = localGridPoint(ev, gridRef.value)
 
   const rowIdx = Math.floor(y / rowH)
   if (rowIdx < 0 || rowIdx >= props.casts.length) return

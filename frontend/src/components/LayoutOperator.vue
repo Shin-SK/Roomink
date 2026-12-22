@@ -6,6 +6,7 @@ import { resetAuthCache, getAuthIsSuperuser, getAuthRole } from '../router.js'
 import UserAvatar from './UserAvatar.vue'
 import CtiIncomingPanel from './CtiIncomingPanel.vue'
 import OperatorNotifications from './OperatorNotifications.vue'
+import { densities, densityFor } from '../operatorDisplay.js'
 import OperatorSidebarIcon from './OperatorSidebarIcon.vue'
 
 const route = useRoute()
@@ -17,6 +18,29 @@ const pendingShiftRequests = ref(0)
 let shiftReqTimer = null
 const SIDEBAR_COLLAPSED_KEY = 'roomink-operator-sidebar-collapsed'
 
+const densityKey = 'roomink-operator-density'
+const density = ref(densities[0])
+const wide = ref(false)
+const desktop = ref(false)
+let desktopQuery
+
+function syncDesktop() {
+  desktop.value = desktopQuery.matches
+  if (!desktop.value) wide.value = false
+  else sidebarOpen.value = false
+}
+
+function setDensity(item) {
+  density.value = item
+  try { window.localStorage.setItem(densityKey, item.key) } catch { /* session only */ }
+}
+
+function exitWide(event) {
+  if (event.key !== 'Escape' || event.defaultPrevented || !wide.value) return
+  if (document.querySelector('dialog[open], .modal.show, .modal.d-block, [aria-modal="true"]')) return
+  wide.value = false
+}
+
 async function loadPendingShiftRequests() {
   try {
     const data = await api.getOpShiftRequests('status=REQUESTED')
@@ -25,7 +49,12 @@ async function loadPendingShiftRequests() {
 }
 
 onMounted(async () => {
+  desktopQuery = window.matchMedia('(min-width: 992px) and (hover: hover) and (pointer: fine)')
+  syncDesktop()
+  desktopQuery.addEventListener('change', syncDesktop)
+  window.addEventListener('keydown', exitWide)
   try {
+    density.value = densityFor(window.localStorage.getItem(densityKey))
     sidebarCollapsed.value = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true'
   } catch { /* ignore unavailable storage */ }
   try { currentUser.value = await api.me() } catch { /* ignore */ }
@@ -135,6 +164,8 @@ onMounted(() => {
   window.addEventListener('shift-requests-changed', loadPendingShiftRequests)
 })
 onBeforeUnmount(() => {
+  desktopQuery?.removeEventListener('change', syncDesktop)
+  window.removeEventListener('keydown', exitWide)
   document.removeEventListener('click', onDocClick)
   window.removeEventListener('shift-requests-changed', loadPendingShiftRequests)
   if (shiftReqTimer) clearInterval(shiftReqTimer)
@@ -142,7 +173,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-wrapper operator-layout" :class="{ 'is-sidebar-collapsed': sidebarCollapsed }">
+  <div class="app-wrapper operator-layout" :class="{ 'is-sidebar-collapsed': desktop && sidebarCollapsed, 'is-wide': wide }">
     <!-- Sidebar (matches sidebar-operator.html) -->
     <aside class="sidebar operator-sidebar" :class="{ show: sidebarOpen }">
       <div class="sidebar-header">
@@ -154,12 +185,18 @@ onBeforeUnmount(() => {
         </router-link>
         <button
           type="button"
+          v-if="desktop"
           class="sidebar-collapse-toggle"
+          :title="sidebarCollapsed ? 'サイドバーを広げる' : 'サイドバーを小さくする'"
           :aria-label="sidebarCollapsed ? 'サイドバーを広げる' : 'サイドバーを小さくする'"
           :aria-expanded="!sidebarCollapsed"
           @click="toggleDesktopSidebar"
         >
-          <OperatorSidebarIcon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" />
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <rect x="2.5" y="4" width="19" height="16" rx="3" />
+            <path d="M9 4v16" />
+            <path :d="sidebarCollapsed ? 'M13 9l3 3-3 3' : 'M17 9l-3 3 3 3'" />
+          </svg>
         </button>
       </div>
       <nav class="sidebar-nav">
@@ -235,7 +272,19 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <main class="container">
+      <div v-if="desktop" class="display-tools">
+        <div class="density" role="group" aria-label="表示密度">
+          <button v-for="item in densities" :key="item.key" type="button"
+            :aria-pressed="density.key === item.key" @click="setDensity(item)">{{ item.label }}</button>
+        </div>
+        <button type="button" class="wide-toggle" :aria-pressed="wide" @click="wide = !wide">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path :d="wide ? 'M2 7h5V2m6 0v5h5M2 13h5v5m6 0v-5h5' : 'M2 7V2h5m6 0h5v5M2 13v5h5m6 0h5v-5'" />
+          </svg>
+          {{ wide ? '全画面を終了（Esc）' : '全画面' }}
+        </button>
+      </div>
+      <main class="container" :style="desktop ? { '--op-scale': density.scale } : undefined">
         <slot></slot>
       </main>
 
@@ -370,38 +419,70 @@ onBeforeUnmount(() => {
   }
 
   .sidebar-collapse-toggle {
-    position: absolute;
-    right: -16px;
-    top: 50%;
-    z-index: 4;
-    width: 28px;
-    height: 40px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transform: translateY(-50%);
-    border: 1px solid var(--bs-border-color);
-    border-left: 0;
-    border-radius: 0 10px 10px 0;
-    outline: none;
-    color: var(--bs-secondary);
-    background: var(--bs-white);
-    box-shadow: 4px 2px 10px rgb(15 23 42 / 8%);
-    transition: color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    display:inline-grid;
+    place-items:center;
+    width:36px;
+    height:36px;
+    margin-left:12px;
+    color:#476268;
+    background:transparent;
+    border:0;
+    border-radius:8px;
   }
-
-  .sidebar-collapse-toggle:hover,
-  .sidebar-collapse-toggle:focus-visible {
-    color: var(--rk-primary);
-    background: #f3fbf9;
-    box-shadow: 4px 2px 12px rgb(42 157 143 / 16%);
+  .sidebar-collapse-toggle:hover, .sidebar-collapse-toggle:focus-visible {
+    color:#11695e;
+    background:#e7f5f2;
   }
-
-  .sidebar-collapse-toggle :deep(.operator-sidebar-icon) {
-    width: 16px;
-    height: 16px;
-    margin-right: 0;
+  .display-tools {
+    display:flex;
+    justify-content:flex-end;
+    align-items:center;
+    gap:10px;
+    padding:6px 12px;
   }
+  .density, .wide-toggle {
+    display:inline-flex;
+    align-items:center;
+    background:white;
+    border:1px solid #d5e1e1;
+    border-radius:8px;
+    padding:2px;
+  }
+  .display-tools button {
+    font-size:13px;
+    color:#425761;
+    font-weight:500;
+    min-height:28px;
+  }
+  .density button {
+    padding:3px 12px;
+    border:0;
+    border-radius:6px;
+    background:transparent;
+  }
+  .wide-toggle { padding:6px 12px; gap:7px; }
+  .display-tools button:hover { background:#edf7f6; }
+  .display-tools button[aria-pressed=true] { background:#dcf3ee; color:#096354; font-weight:700; }
+  .display-tools + main.container {
+    max-width:none;
+    padding-top:0;
+    zoom:var(--op-scale);
+  }
+  /* Keep the scroll viewport and floating editors at their original physical size. */
+  .display-tools + main :deep(.rk-sheet-scroll) {
+    height:calc(80vh / var(--op-scale));
+  }
+  .display-tools + main :deep(.list-scroll) {
+    max-height:max(45vh, calc((100dvh - 80px) / var(--op-scale) - 195px));
+  }
+  .display-tools + main :deep(:is(dialog, .modal, .schedule-create-drawer, .allocation-backdrop)) {
+    zoom:calc(1 / var(--op-scale));
+  }
+  .operator-layout.is-wide > .operator-sidebar { display:none; }
+  .operator-layout.is-wide > .main-content { margin-left:0; }
+  .operator-layout.is-sidebar-collapsed .sidebar-collapse-toggle { margin-left:0; }
+  .operator-layout.is-sidebar-collapsed .sidebar-header { flex-direction:column; gap:5px; }
+  .operator-layout.is-wide.is-sidebar-collapsed > .main-content { margin-left:0; }
 
   .operator-layout.is-sidebar-collapsed .operator-sidebar {
     width: 76px;
