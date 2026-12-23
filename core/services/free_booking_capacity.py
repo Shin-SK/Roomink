@@ -14,7 +14,7 @@ class CapacitySearchLimit(Exception):
     pass
 
 
-def can_place_requests(requests, *, max_steps=20000):
+def can_place_requests(requests, *, max_steps=20000, gap=timedelta(0)):
     requests = sorted(requests, key=lambda item: len(item['options']))
     placed, failed_states = [], set()
     steps = 0
@@ -40,7 +40,8 @@ def can_place_requests(requests, *, max_steps=20000):
                 ):
                     conflict = True
                 if room_id is not None and room_id == other_room and (
-                    request['start'] < other['end'] and other['start'] < request['end']
+                    request['start'] < other['end'] + (gap if cast_id != other_cast else timedelta(0))
+                    and other['start'] < request['end'] + (gap if cast_id != other_cast else timedelta(0))
                 ):
                     conflict = True
                 if conflict:
@@ -70,6 +71,9 @@ class CapacitySnapshot:
         self.store = store
         self.casts = list(Cast.objects.filter(store=store, is_booking_queue=False))
         self.margin = timedelta(minutes=max((c.interval_minutes or 0 for c in self.casts), default=0))
+        from .handover import GAP, PROTECTED
+        self.gap = GAP if store.room_handover_enabled else timedelta(0)
+        self.margin = max(self.margin, self.gap)
         pending = list(Order.objects.filter(store=store, is_free_pending=True,
             status=Order.Status.REQUESTED).exclude(pk=exclude_order_id))
         self.pending, left, right = self.connected(pending, start, end)
@@ -82,7 +86,7 @@ class CapacitySnapshot:
                 start_day_offset=shift.start_day_offset, end_day_offset=shift.end_day_offset,
                 timezone_name=store.timezone)
             self.shifts.append((shift.cast_id, shift.room_id, begins, ends))
-        self.orders = list(Order.objects.filter(store=store, status__in=Order.ACTIVE_STATUSES,
+        self.orders = list(Order.objects.filter(store=store, status__in=PROTECTED if self.gap else Order.ACTIVE_STATUSES,
             start__lt=right + self.margin, end__gt=left - self.margin).exclude(pk=exclude_order_id))
         self.unavailable = list(CastUnavailableTime.objects.filter(store=store,
             start_at__lt=right, end_at__gt=left))
@@ -141,13 +145,14 @@ class CapacitySnapshot:
                 for cast_id, room_id, shift_start, shift_end in self.shifts:
                     if cast_id != candidate.pk or shift_start > begins or ends > shift_end:
                         continue
-                    if any(o.room_id == room_id and o.start < ends and begins < o.end for o in self.orders):
+                    if any(o.room_id == room_id and o.start < ends + (self.gap if o.cast_id != cast_id else timedelta(0))
+                           and begins < o.end + (self.gap if o.cast_id != cast_id else timedelta(0)) for o in self.orders):
                         continue
                     options.append((candidate.pk, room_id, candidate.interval_minutes or 0))
             if not options:
                 return False
             requests.append({'start': begins, 'end': ends, 'options': sorted(set(options))})
         try:
-            return can_place_requests(requests)
+            return can_place_requests(requests, gap=self.gap)
         except CapacitySearchLimit:
             return False  # Never accept capacity we could not prove.

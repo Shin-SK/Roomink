@@ -31,7 +31,30 @@ const shiftAlertsError = ref('')
 let shiftAlertsRequest = 0
 let shiftAlertsTimer = null
 
+const endAlerts = ref([])
+const endError = ref('')
+const acknowledging = ref(false)
+let endRequest = 0
+
+async function refreshEnds(alert) {
+  const seq = ++endRequest
+  try {
+    const data = alert ? await api.acknowledgeEnd(alert) : await api.getShiftEndAlerts(true)
+    if (seq !== endRequest) return
+    endAlerts.value = data.handover ? data.open_alerts : []
+    endError.value = ''
+  } catch {
+    if (seq === endRequest) endError.value = '退勤確認を更新できませんでした。'
+  }
+}
+
+async function acknowledge(alert) {
+  acknowledging.value = true
+  try { await refreshEnds(alert) } finally { acknowledging.value = false }
+}
+
 async function loadShiftAlerts() {
+  if (!acknowledging.value) refreshEnds()
   const request = ++shiftAlertsRequest
   const date = selectedDate.value
   shiftAlertsLoading.value = true
@@ -801,6 +824,20 @@ onBeforeUnmount(() => {
       <AttendanceCards :cards="attendance" />
     </section>
 
+    <div v-if="endError" role="alert" class="alert alert-warning">
+      {{ endError }} <button type="button" class="btn btn-light" @click="refreshEnds()">再試行</button>
+    </div>
+    <section v-if="endAlerts.length" aria-label="退勤確認" class="alert alert-warning py-2 mb-2">
+      <strong>退勤70分前のお知らせ（本日）</strong>
+      <div v-for="item in endAlerts" :key="item.shift_id" class="d-flex align-items-center flex-wrap gap-2 mt-1">
+        <strong>{{ item.cast_name }}</strong>
+        <span>{{ item.shift_end_time_extended }} 退勤予定</span>
+        <span>予約 {{ item.valid_order_count }}件{{ item.valid_order_count ? '' : '（お茶）' }}</span>
+        <button type="button" class="btn btn-sm btn-dark ms-auto" :disabled="acknowledging"
+          @click="acknowledge(item)">確認しました</button>
+      </div>
+    </section>
+
     <!-- タイムライン -->
     <p v-if="scheduleError" class="alert alert-warning" role="alert">{{ scheduleError }}</p>
     <p v-if="viewMode === 'room' && roomScheduleError" class="alert alert-warning" role="alert">{{ roomScheduleError }}</p>
@@ -830,7 +867,7 @@ onBeforeUnmount(() => {
       v-if="showUnavailableTimeModal"
       :date="selectedDate"
       :casts="casts"
-      :items="unavailableTimes"
+      :items="unavailableTimes.filter(item => item.type !== 'ROOM_TURNOVER')"
       @close="showUnavailableTimeModal = false"
       @saved="onUnavailableTimeSaved"
     />

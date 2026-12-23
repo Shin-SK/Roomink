@@ -618,7 +618,8 @@ export const api = {
 
   // LINE Alerts
   getLineAlerts: () => request('GET', '/op/line-alerts/'),
-  getShiftEndAlerts: () => request('GET', '/op/shift-end-alerts/'),
+  getShiftEndAlerts: (only = false) => request('GET', '/op/shift-end-alerts/' + (only ? '?handover_only=1' : '')),
+  acknowledgeEnd: ({ shift_id, ends_at }) => request('POST', '/op/shift-end-alerts/', { shift_id, ends_at }),
 
   // LINE Settings (store)
   getLineSettings: () => request('GET', '/op/line-settings/'),

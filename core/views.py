@@ -1207,7 +1207,8 @@ class OrderViewSet(viewsets.ModelViewSet):
 
             duration = order.course.duration + extension_duration
             new_end = order.start + timedelta(minutes=duration)
-            assignment = find_covering_shift(store, order.cast, order.start, new_end)
+            from .services.handover import operator_shift
+            assignment = operator_shift(store, order.cast, order.start, new_end, request, order)
             if assignment is None and order.room_id is not None:
                 return Response(
                     {"detail": "延長後の終了時刻がキャストのシフトを超えます"},
@@ -8757,7 +8758,24 @@ class ShiftEndAlertsView(APIView):
 
     def get(self, request):
         store = get_user_store(request)
+        if store.room_handover_enabled:
+            from .services.handover import end_reminders
+            return Response(end_reminders(store))
+        if request.query_params.get("handover_only"):
+            return Response({"open_alerts": []})
         return Response(evaluate_shift_end_alerts(store))
+
+    @transaction.atomic
+    def post(self, request):
+        from .services.handover import end_reminders
+        store = get_user_store(request)
+        if not store.room_handover_enabled or not isinstance(request.data, dict):
+            return Response(status=404)
+        if not isinstance(request.data.get("shift_id"), int) or not ShiftAssignment.objects.filter(
+            store=store, pk=request.data["shift_id"]
+        ).exists():
+            return Response(status=404)
+        return Response(end_reminders(store, request.data))
 
 
 # ──────────────────────────────────────

@@ -66,6 +66,7 @@ class OperationGroup(models.Model):
 
 
 class Store(models.Model):
+    room_handover_enabled = models.BooleanField(default=False, editable=False)
     deferred_settlement_from = models.DateField(
         null=True, blank=True,
         help_text="後日経理確認方式の開始営業日。未設定なら従来方式を継続。",
@@ -474,6 +475,7 @@ class CastCustomerMemo(models.Model):
 
 
 class ShiftAssignment(models.Model):
+    acknowledged_shift_end = models.DateTimeField(null=True, editable=False)
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="shift_assignments")
     date = models.DateField()
     cast = models.ForeignKey(Cast, on_delete=models.CASCADE, related_name="shift_assignments")
@@ -976,6 +978,14 @@ class Order(models.Model):
             fields = kwargs.get("update_fields")
             target_status = self.status if before is None or fields is None or "status" in fields else before.status
             target_room_id = self.room_id if before is None or fields is None or "room" in fields or "room_id" in fields else before.room_id
+            if target_room_id and target_status in self.ACTIVE_STATUSES and self.store.room_handover_enabled:
+                from .services.handover import protect
+                window = tuple(getattr(self if not before or fields is None or key in fields
+                                       or (key == 'cast_id' and 'cast' in fields) else before, key)
+                               for key in ('cast_id', 'start', 'end'))
+                if (not before or before.room_id != target_room_id or before.status == self.Status.CANCELLED
+                        or window != (before.cast_id, before.start, before.end)):
+                    protect(self.store, target_room_id, *window, exclude=self.pk)
             capture_area = target_status == self.Status.DONE and (
                 before is None or before.status != self.Status.DONE or before.room_id != target_room_id
             )

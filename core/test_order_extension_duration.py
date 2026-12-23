@@ -150,6 +150,122 @@ class OrderExtensionDurationTest(TestCase):
         self.assertEqual(order.end.astimezone(TOKYO).minute, 0)
         self.assertEqual(order.total_price, 10000)
 
+    def enable_handover(self):
+        self.store.room_handover_enabled = True
+        self.store.save(update_fields=["room_handover_enabled"])
+        late = Cast.objects.create(store=self.store, name="遅番")
+        ShiftAssignment.objects.create(store=self.store, date=self.business_date, cast=late,
+                                       room=self.room, start_time=time(18), end_time=time(23))
+        return late
+
+    def post_slot(self, cast, hour, minute, **extra):
+        return self.client.post("/api/orders/", {
+            "cast": cast.pk, "course": self.course.pk, "customer": self.customer.pk,
+            "start": datetime(2026, 8, 9, hour, minute, tzinfo=TOKYO).isoformat(), **extra,
+        }, format="json")
+
+    def test_forward_room_and_web(self):
+        from .services.order_availability import build_available_order_slots
+        from .serializers import build_schedule_data
+        late = self.enable_handover()
+        early = self.create_order(17, 18)
+        slots = build_available_order_slots(self.store, late, self.business_date,
+                                            slot_minutes=5, duration_minutes=60)
+        self.assertEqual(slots[0]["start"], "18:40")
+        self.assertEqual(build_schedule_data(self.store, self.business_date)["unavailable_times"][0]
+                         ["end_time_extended"], "18:40")
+        for minute, code in [(0, 400), (39, 400), (40, 201), (41, 201)]:
+            result = self.post_slot(late, 18, minute)
+            self.assertEqual(result.status_code, code, result.data)
+            if code == 201:
+                Order.objects.filter(pk=result.data["id"]).update(status="CANCELLED")
+        early.status = "CANCELLED"
+        early.save()
+        self.assertEqual(self.post_slot(late, 18, 0).status_code, 201)
+
+    def test_reverse_room(self):
+        late = self.enable_handover()
+        self.assertEqual(self.post_slot(late, 18, 0).status_code, 201)
+        for minute, code in [(21, 400), (20, 201), (19, 201)]:
+            result = self.post_slot(self.cast, 16, minute)
+            self.assertEqual(result.status_code, code, result.data)
+            if code == 201:
+                Order.objects.filter(pk=result.data["id"]).update(status="CANCELLED")
+
+    def test_confirm_extension(self):
+        late = self.enable_handover()
+        order = self.create_order(17, 18)
+        path = f"/api/orders/{order.pk}/apply_extension/"
+        body = {"extension_id": self.extension.pk}
+        warning = self.client.post(path, body, format="json")
+        self.assertEqual(warning.status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.end.astimezone(TOKYO).hour, 18)
+        body["confirm_overtime"] = warning.json()["confirm_overtime"]
+        result = self.client.post(path, body, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        order.refresh_from_db()
+        self.assertEqual(order.room, self.room)
+        self.assertEqual(self.post_slot(late, 19, 9).status_code, 400)
+        self.assertEqual(self.post_slot(late, 19, 10).status_code, 201)
+
+    def test_warning_cannot_override_new_booking(self):
+        late = self.enable_handover()
+        warning = self.post_slot(self.cast, 17, 30)
+        token = warning.json()["confirm_overtime"][0]
+        self.assertEqual(self.post_slot(late, 19, 0).status_code, 201)
+        self.assertEqual(self.post_slot(self.cast, 17, 30, confirm_overtime=token).status_code, 400)
+
+    def test_new_overtime_requires_matching_confirmation(self):
+        self.enable_handover()
+        token = self.post_slot(self.cast, 17, 30).json()["confirm_overtime"][0]
+        self.assertEqual(self.post_slot(self.cast, 17, 35, confirm_overtime=token).status_code, 400)
+        self.assertFalse(Order.objects.exists())
+        result = self.post_slot(self.cast, 17, 30, confirm_overtime=token)
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(Order.objects.get().room_id, self.room.pk)
+
+    def test_web_room_cutoff_including_free_and_done(self):
+        from .services.public_booking import get_public_booking_slots
+        late = self.enable_handover()
+        now = datetime(2026, 8, 9, 16, 45, tzinfo=TOKYO)
+        def slots(cast):
+            return [s["start"] for s in get_public_booking_slots(
+                self.store, cast, self.course.pk, self.business_date, now)]
+        self.assertEqual(slots(self.cast.pk), ["17:00"])
+        order = self.create_order(17, 18)
+        order.status = Order.Status.DONE
+        order.save()
+        for cast in (late.pk, "free"):
+            self.assertEqual(slots(cast)[0], "18:40")
+
+    def test_midnight_gap(self):
+        from .services.order_availability import build_available_order_slots
+        late = self.enable_handover()
+        ShiftAssignment.objects.filter(cast=self.cast).update(end_time=time(0), end_day_offset=1)
+        ShiftAssignment.objects.filter(cast=late).update(start_time=time(0), start_day_offset=1,
+                                                       end_time=time(3), end_day_offset=1)
+        order = self.create_order(17, 18)
+        order.start += timedelta(hours=6)
+        order.end += timedelta(hours=6)
+        order.save()
+        slots = build_available_order_slots(self.store, late, self.business_date, slot_minutes=5)
+        self.assertEqual(slots[0]["start"], "24:40")
+
+    def test_reminder_shared(self):
+        self.enable_handover()
+        self.create_order(17, 18)
+        path = "/api/op/shift-end-alerts/"
+        now = datetime(2026, 8, 9, 16, 50, tzinfo=TOKYO)
+        with patch("core.services.handover.timezone.now", return_value=now-timedelta(seconds=1)):
+            self.assertEqual(self.client.get(path).json()["open_alerts"], [])
+        with patch("core.services.handover.timezone.now", return_value=now):
+            alert, = self.client.get(path).json()["open_alerts"]
+            self.assertEqual(alert["valid_order_count"], 1)
+            self.assertEqual(self.cast_client.post(path, alert, format="json").status_code, 403)
+            self.assertEqual(self.staff_client.post(path, alert, format="json").status_code, 200)
+            self.assertEqual(self.client.get(path).json()["open_alerts"], [])
+
     def test_apply_extension_rejects_shift_overrun_without_changes(self):
         order = self.create_order(start_hour=17, end_hour=18)
         original_end = order.end

@@ -1,4 +1,17 @@
 <script setup>
+async function saveWithWarning(save, payload) {
+  try {
+    return await save(payload)
+  } catch (error) {
+    const first = value => Array.isArray(value) ? value[0] : value
+    const message = first(error.data?.overtime_warning)
+    const token = first(error.data?.confirm_overtime)
+    if (!message || !token) throw error
+    if (!window.confirm(message)) return null
+    return save({ ...payload, confirm_overtime: token })
+  }
+}
+
 import AttentionMemo from './AttentionMemo.vue'
 import { ref, onMounted, computed, watch, useId } from 'vue'
 import { api as defaultApi, normalizePhone } from '../api.js'
@@ -591,7 +604,8 @@ async function submitCreate() {
 
   submitting.value = true
   try {
-    const order = await api.createOrder(body)
+    const order = await saveWithWarning(api.createOrder, body)
+    if (!order) return
     let confirmationError = ''
     if (props.autoConfirm) {
       try {
@@ -666,7 +680,8 @@ async function submitEdit() {
   try {
     const order = props.completedCorrection
       ? await api.correctOrderAccounting(props.orderId, { ...patch, reason: correctionReason.value.trim() })
-      : await api.updateOrder(props.orderId, patch)
+      : await saveWithWarning(body => api.updateOrder(props.orderId, body), patch)
+    if (!order) return
     emit('updated', { order })
   } catch (e) {
     errorMsg.value = e.message

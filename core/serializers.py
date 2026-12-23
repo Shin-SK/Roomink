@@ -1952,7 +1952,10 @@ class OrderCreateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
         # C) ShiftAssignment → room
         start = data["start"]
         end = data["end"]
-        assignment = find_covering_shift(store, data["cast"], start, end)
+        from .services.handover import operator_shift
+        assignment = (operator_shift(store, data["cast"], start, end, request)
+                      if operator and not self.context.get("member_booking")
+                      else find_covering_shift(store, data["cast"], start, end))
         if assignment is None:
             profile = get_request_profile(request) if request else None
             if profile is None or profile.role not in (
@@ -2253,7 +2256,12 @@ class OrderUpdateSerializer(ReceptionStaffMixin, serializers.ModelSerializer):
             store = instance.store
 
             # ShiftAssignment → room auto-assign
-            assignment = find_covering_shift(store, cast, start, end)
+            from .services.handover import operator_shift
+            request = self.context.get("request")
+            actor = get_request_profile(request) if request else None
+            assignment = (operator_shift(store, cast, start, end, request, instance)
+                          if not instance.is_free_pending and actor and actor.role in ("manager", "staff")
+                          else find_covering_shift(store, cast, start, end))
             if assignment is None:
                 if instance.is_free_pending:
                     raise serializers.ValidationError({"cast": "この時間を担当できるシフトのあるセラピストを選択してください。"})
@@ -2660,6 +2668,10 @@ def build_schedule_data(store, date):
 
     # orders は既に評価済み（上の for o in orders で）なので list 化して再利用
     orders_list = list(orders)
+    if store.room_handover_enabled:
+        from .services.handover import bands
+        for index, band in enumerate(bands(store, shifts, date, range_start, range_end), 1):
+            unavailable_time_data.append(dict(id=-index, **band))
     done_orders = [o for o in orders_list if o.status == Order.Status.DONE]
     estimated_sales = sum(o.total_price for o in done_orders)
 
