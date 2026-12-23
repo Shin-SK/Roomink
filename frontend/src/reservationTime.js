@@ -1,3 +1,16 @@
+export function halfWidthTime(value) {
+  return value.replace(/[０-９：]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+}
+
+export const timeChoices = Array.from({ length: 29 * 12 + 1 }, (_, index) =>
+  String(Math.floor(index / 12)).padStart(2, '0') + ':' + String(index % 12 * 5).padStart(2, '0'))
+
+// Compare the displayed business date with the JST wall clock, including 24+ hours.
+export function currentMinute(date, now, startHour, endHour) {
+  const minutes = Math.floor((now - Date.parse(date + 'T00:00:00+09:00')) / 60000)
+  return minutes >= startHour * 60 && minutes < (endHour + 1) * 60 ? minutes : null
+}
+
 // Use date arithmetic without the browser's local timezone (including month/year rollover).
 export function courseEndTime(startTime, courseMinutes, extensionMinutes = 0) {
   const match = /^(\d{1,2}):(\d{2})$/.exec((startTime || '').trim())

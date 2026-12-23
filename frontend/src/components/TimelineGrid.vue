@@ -1,8 +1,11 @@
 <script setup>
+import { currentMinute } from '../reservationTime.js'
 import { localGridPoint } from '../operatorDisplay.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 const props = defineProps({
+  businessDate: String,
+  creating: Boolean,
   casts: { type: Array, default: () => [] },
   orders: { type: Array, default: () => [] },
   unavailableTimes: { type: Array, default: () => [] },
@@ -189,6 +192,7 @@ const hours = computed(() => {
 })
 
 const totalCols = computed(() => effectiveEndHour.value - effectiveStartHour.value + 1)
+const clock = computed(() => currentMinute(props.businessDate, nowMs.value, effectiveStartHour.value, effectiveEndHour.value))
 
 const castIndexMap = computed(() => {
   const map = {}
@@ -457,7 +461,7 @@ function layoutBlocks() {
     const s = parseTimeToMin(el.dataset.start)
     const e = parseTimeToMin(el.dataset.end)
 
-    const padY = isBand ? 0 : 6
+    const padY = isBand ? 0 : rowH < 80 ? 2 : 6
     const left = ((s - startMin) / 60) * hourW
     const width = Math.max(12, ((e - s) / 60) * hourW)
     const top = row * rowH + padY
@@ -509,7 +513,7 @@ onMounted(() => {
   nextTick(() => {
     layoutBlocks()
     syncHorizontalScroll()
-    scrollObserver = new ResizeObserver(syncHorizontalScroll)
+    scrollObserver = new ResizeObserver(onResize)
     if (scrollRef.value) scrollObserver.observe(scrollRef.value)
     if (scrollRef.value?.firstElementChild) scrollObserver.observe(scrollRef.value.firstElementChild)
   })
@@ -519,7 +523,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocumentKey)
   nowTimer = setInterval(() => { nowMs.value = Date.now() }, 60 * 1000)
 })
-watch(() => [props.casts, props.orders, props.unavailableTimes], () => nextTick(layoutBlocks))
+watch(() => [props.casts, props.orders, props.unavailableTimes, props.creating], () => nextTick(onResize))
 onBeforeUnmount(() => {
   scrollObserver?.disconnect()
   window.removeEventListener('resize', onResize)
@@ -532,7 +536,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="rk-schedule" style="--rk-row-hour-h: 112px">
+  <section class="rk-schedule" :class="{ 'is-creating': creating }">
     <div ref="scrollRef" class="rk-sheet-scroll" @scroll="syncHorizontalScroll">
       <div
         class="rk-sheet"
@@ -616,6 +620,8 @@ onBeforeUnmount(() => {
 
         <!-- 本体グリッド -->
         <div ref="gridRef" class="rk-grid" :data-rows="casts.length" @click="onGridClick">
+          <div v-if="clock !== null" class="rk-now" aria-hidden="true"
+            :style="{ left: ((clock / 60 - effectiveStartHour) / totalCols * 100) + '%' }" />
           <div
             v-for="band in shiftBands"
             :key="band.id"
@@ -769,6 +775,40 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.rk-schedule { --rk-row-hour-h: 112px; }
+.rk-grid::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to right, transparent 0,
+    transparent calc(var(--rk-col-w) / 4 - 1px), #85929e30 calc(var(--rk-col-w) / 4 - 1px),
+    #85929e30 calc(var(--rk-col-w) / 4));
+}
+.rk-now {
+  position: absolute; inset-block: 0; width: 2px; background: #e52837;
+  pointer-events: none; z-index: 6; transform: translateX(-1px);
+}
+.rk-now::before {
+  content: ''; display: block; width: 8px; height: 8px;
+  border-radius: 50%; background: inherit; margin-left: -3px;
+}
+@media (min-width: 768px) {
+  .rk-schedule { --rk-row-hour-h: 64px; }
+  .rk-schedule.is-creating {
+    --rk-col-w: 96px;
+    padding-right: calc(min(460px, 42vw) / var(--op-scale, 1));
+  }
+  .rk-castcell { padding: 3px; gap: 4px; }
+  .rk-castcell .rk-avatar-img { width: 28px; height: 28px; }
+  .rk-castcell .rk-memo-indicator { top: 32px; left: 3px; }
+  .rk-castcell__text { min-width: 0; line-height: 1.1; }
+  .rk-castcell .rk-name { font-size: 12px; }
+  .rk-castcell .rk-meta-row { gap: 1px; }
+  .rk-castcell :is(.rk-room, .rk-shift-time, .rk-staff-memo) { font-size: 10px; line-height: 12px; margin: 0; padding-block: 0; }
+  .rk-block { padding: 2px 4px; border-radius: 6px; }
+  .rk-block > div { margin: 0; line-height: 13px; font-size: 10px; padding-block: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rk-block .rk-block__title { font-size: 11px; }
+  .rk-block.is-unconfirmed::after { top: 2px; right: 2px; height: 14px; width: 14px; }
+  .rk-block.is-unconfirmed .rk-block__title { padding-right: 14px; }
+}
 .rk-castcell {
   position: relative;
 }

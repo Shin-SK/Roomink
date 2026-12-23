@@ -811,6 +811,8 @@ onBeforeUnmount(() => {
 
     <div v-else class="position-relative">
       <TimelineGrid
+        :business-date="selectedDate"
+        :creating="showCreateModal"
         :casts="displayCasts"
         :orders="displayOrders"
         :unavailable-times="displayUnavailableTimes"
@@ -1123,7 +1125,7 @@ onBeforeUnmount(() => {
   }
 }
 
-.schedule-create-drawer { position: fixed; top: var(--staging-banner-height, 0px); right: 0; bottom: 0; left: auto; z-index: 1090; width: min(620px, 48vw); pointer-events: none; }
+.schedule-create-drawer { position: fixed; top: var(--staging-banner-height, 0px); right: 0; bottom: 0; left: auto; z-index: 1090; width: min(460px, 42vw); pointer-events: none; }
 .schedule-create-drawer__panel { height: calc(100vh - var(--staging-banner-height, 0px)); height: calc(100dvh - var(--staging-banner-height, 0px)); display: flex; flex-direction: column; background: #fff; border-left: 1px solid #dce8e2; box-shadow: -14px 0 40px rgba(21, 53, 45, .18); pointer-events: auto; }
 .schedule-create-drawer__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 20px; border-bottom: 1px solid #e5eee9; flex-shrink: 0; }
 .schedule-create-drawer__header h5 { margin: 0; font-size: 1rem; }

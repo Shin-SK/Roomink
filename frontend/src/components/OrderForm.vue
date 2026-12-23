@@ -2,6 +2,7 @@
 import AttentionMemo from './AttentionMemo.vue'
 import { ref, onMounted, computed, watch, useId } from 'vue'
 import { api as defaultApi, normalizePhone } from '../api.js'
+import ReservationTimeInput from './ReservationTimeInput.vue'
 import { reservationDateTime, courseEndTime } from '../reservationTime.js'
 import { changedOrderFields } from '../orderEdit.js'
 
@@ -868,16 +869,16 @@ function formatYen(n) {
                   <input :id="`${formId}-date`" type="date" class="form-control" v-model="form.startDate" required>
                 </div>
               </div>
-              <div class="col-md-3">
+              <div class="col-md-3" style="min-width: 134px">
                 <div class="mb-3">
                   <label class="form-label" :for="`${formId}-start`">開始時刻</label>
-                  <input :id="`${formId}-start`" type="text" inputmode="text" maxlength="5" placeholder="例: 25:00" class="form-control" v-model="form.startTime" required :aria-describedby="`${formId}-time-help`">
+                  <ReservationTimeInput :id="`${formId}-start`" label="開始時刻" placeholder="25:00" v-model="form.startTime" :aria-describedby="`${formId}-time-help`" />
                 </div>
               </div>
-              <div v-if="isEdit" class="col-md-3">
+              <div v-if="isEdit" class="col-md-3" style="min-width: 134px">
                 <div class="mb-3">
                   <label class="form-label" :for="`${formId}-end`">終了時刻</label>
-                  <input :id="`${formId}-end`" type="text" inputmode="text" maxlength="5" placeholder="例: 26:00" class="form-control" v-model="form.endTime" required :aria-describedby="`${formId}-time-help`">
+                  <ReservationTimeInput :id="`${formId}-end`" label="終了時刻" placeholder="26:00" v-model="form.endTime" :aria-describedby="`${formId}-time-help`" />
                 </div>
               </div>
             </div>
