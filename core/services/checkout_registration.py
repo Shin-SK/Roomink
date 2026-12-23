@@ -31,28 +31,44 @@ def unrecorded_prior_dates(cast, before):
     return sorted(days)
 
 
-def settlement_state(cast, day):
+def settlement_state(cast, day, *, batch=None, orders=None):
     from core.views import (_cast_carryover_before, _checkout_compensation, _compute_cast_done_sales,
                             _cast_expense_totals, _compute_payment_summary, _suggest_checkout_room)
-    checkout = CastDailyCheckout.objects.filter(cast=cast, store=cast.store, date=day).prefetch_related('expense_snapshots').first()
+    checkout = batch.checkouts.get(cast.pk) if batch else CastDailyCheckout.objects.filter(cast=cast, store=cast.store, date=day).prefetch_related('expense_snapshots').first()
     from .settlement_policy import uses_deferred_settlement
     if uses_deferred_settlement(cast.store, day, checkout):
         from core.accounting_views import latest_unpaid
         return {'settlement_mode': 'DEFERRED', 'can_register_by_store': False,
                 'cash_handover_recorded': False, 'checkout_id': checkout.pk if checkout else None,
-                'confirmed_unpaid': latest_unpaid(cast, day)}
+                'confirmed_unpaid': batch.unpaid.get(cast.pk) if batch else latest_unpaid(cast, day)}
     recorded = bool(checkout and checkout.status != 'RETURNED')
-    sales = _compute_cast_done_sales(cast, day)
-    expenses = _cast_expense_totals(cast, day, sales['done_count'])
-    fee = _compute_payment_summary(cast.store, cast, day)
-    opening = _cast_carryover_before(cast, day)
+    if batch:
+        from core.views import _sales_for_orders
+        from .sales import payment_financial_summary
+        from .compensation import CURRENT_PAY_VERSION
+        sales = _sales_for_orders(cast, orders, CURRENT_PAY_VERSION)
+        expenses = batch.expenses(cast.pk, len(orders))
+        fee = payment_financial_summary(cast.store, orders)
+        opening = batch.opening[cast.pk]
+        room_id = (checkout and checkout.room_id) or next(
+            (o.room_id for o in sorted(orders, key=lambda o: (o.start, o.pk)) if o.room_id),
+            batch.rooms.get(cast.pk))
+        pending = [d.isoformat() for d in sorted(batch.pending[cast.pk])]
+        templates = batch.templates[cast.pk]
+    else:
+        sales = _compute_cast_done_sales(cast, day)
+        expenses = _cast_expense_totals(cast, day, sales['done_count'])
+        fee = _compute_payment_summary(cast.store, cast, day)
+        opening = _cast_carryover_before(cast, day)
+        room = checkout.room if checkout and checkout.room_id else _suggest_checkout_room(cast, day)
+        room_id = room.pk if room else None
+        pending = [d.isoformat() for d in unrecorded_prior_dates(cast, day)]
+        templates = list(CastExpenseTemplate.objects.filter(cast=cast, is_active=True).order_by('pk').values_list('pk', 'name', 'amount', 'memo'))
     compensation = _checkout_compensation(checkout) if recorded else sales['estimated_pay'] - expenses['expense_total']
-    room = checkout.room if checkout and checkout.room_id else _suggest_checkout_room(cast, day)
-    pending = [d.isoformat() for d in unrecorded_prior_dates(cast, day)]
     # Revision protects against order/expense/rate/room/earlier-payment changes while the form is open.
     revision = digest({'sales': sales, 'expenses': expenses, 'fee': fee, 'opening': opening,
-                       'room': room.pk if room else None, 'pending_dates': pending,
-                       'templates': list(CastExpenseTemplate.objects.filter(cast=cast, is_active=True).order_by('pk').values_list('pk', 'name', 'amount', 'memo')),
+                       'room': room_id, 'pending_dates': pending,
+                       'templates': templates,
                        'checkout': [checkout.pk, checkout.updated_at] if checkout else None})
     taken = checkout.room_cash_taken_amount if recorded else None
     office = checkout.office_cash_paid_amount if checkout else 0

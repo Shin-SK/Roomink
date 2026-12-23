@@ -1,4 +1,5 @@
 <script setup>
+import { canSettle, settlementDate } from '../../router.js'
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LayoutOperator from '../../components/LayoutOperator.vue'
@@ -17,10 +18,10 @@ const checkouts = ref([])
 const totalCount = ref(0)
 const casts = ref([])
 const roomCashPanel = ref(null)
-const activeTab = ref('attendance')
+const activeTab = ref(canSettle('manage') ? 'attendance' : 'checkout')
 
 // Filters
-const filterDate = ref(new Date().toISOString().slice(0, 10))
+const filterDate = ref(settlementDate())
 const filterCast = ref('')
 const filterStatus = ref('')
 
@@ -142,7 +143,7 @@ async function openDetail(row) {
     }
     officePaymentForm.value = {
       amount: 0,
-      received_on: new Date().toISOString().slice(0, 10),
+      received_on: settlementDate(),
       memo: '',
     }
   } catch (e) {
@@ -189,7 +190,7 @@ async function recordOfficePayment() {
     })
     officePaymentForm.value = {
       amount: 0,
-      received_on: new Date().toISOString().slice(0, 10),
+      received_on: settlementDate(),
       memo: '',
     }
     await loadCheckouts()
@@ -267,12 +268,12 @@ function createAdjustmentFromCheckout() {
     <div class="card mb-4">
       <div class="card-header d-flex align-items-center justify-content-between">
         <div><i class="ti ti-clock"></i> 勤怠・精算</div>
-        <button v-if="activeTab === 'checkout'" class="btn btn-sm btn-outline-dark" @click="exportCsv">
+        <button v-if="canSettle('manage') && activeTab === 'checkout'" class="btn btn-sm btn-outline-dark" @click="exportCsv">
           <i class="ti ti-download"></i> CSV
         </button>
       </div>
       <div class="card-body">
-        <div class="attendance-page-tabs" role="tablist" aria-label="勤怠と精算の切り替え"><button id="attendance-tab" role="tab" :aria-selected="activeTab === 'attendance'" aria-controls="attendance-panel" :class="{ active: activeTab === 'attendance' }" @click="activeTab = 'attendance'">勤怠</button><button id="checkout-tab" role="tab" :aria-selected="activeTab === 'checkout'" aria-controls="checkout-panel" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">精算</button></div>
+        <div v-if="canSettle('manage')" class="attendance-page-tabs" role="tablist" aria-label="勤怠と精算の切り替え"><button id="attendance-tab" role="tab" :aria-selected="activeTab === 'attendance'" aria-controls="attendance-panel" :class="{ active: activeTab === 'attendance' }" @click="activeTab = 'attendance'">勤怠</button><button id="checkout-tab" role="tab" :aria-selected="activeTab === 'checkout'" aria-controls="checkout-panel" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">精算</button></div>
         <!-- Filters -->
         <div class="row mb-3 g-2">
           <div class="col-md-3">
@@ -296,7 +297,7 @@ function createAdjustmentFromCheckout() {
 
         <div v-if="activeTab === 'attendance'" id="attendance-panel" role="tabpanel" aria-labelledby="attendance-tab"><ManagerAttendancePanel :date="filterDate" :cast-id="String(filterCast)" /></div>
         <div v-show="activeTab === 'checkout'" id="checkout-panel" role="tabpanel" aria-labelledby="checkout-tab">
-        <div class="border rounded p-3 mb-4 bg-light"><RoomCashPanel ref="roomCashPanel" :date="filterDate" /></div>
+        <div v-if="canSettle('manage')" class="border rounded p-3 mb-4 bg-light"><RoomCashPanel ref="roomCashPanel" :date="filterDate" /></div>
 
         <div v-if="loading" class="text-center py-3">
           <div class="spinner-border text-primary"></div>
@@ -442,7 +443,7 @@ function createAdjustmentFromCheckout() {
                   <div class="col-md-4">
                     <label for="cast-settlement-amount" class="form-label small mb-1">ルームから実際に渡した金額（1日分）</label>
                     <div class="input-group input-group-sm">
-                      <input id="cast-settlement-amount" v-model.number="settlementForm.room_cash_taken_amount" type="number" min="0" step="1" class="form-control" />
+                      <input :disabled="!canSettle('correct')" id="cast-settlement-amount" v-model.number="settlementForm.room_cash_taken_amount" type="number" min="0" step="1" class="form-control" />
                       <span class="input-group-text">円</span>
                     </div>
                     <div class="form-text">同日の別予約の受渡額も含めた合計です。練習入力で現金を渡していなければ0円へ訂正できます。</div>
@@ -455,11 +456,11 @@ function createAdjustmentFromCheckout() {
 
                 <details v-if="detail.cash_corrections?.length" class="mt-3"><summary class="small fw-bold">実受渡額の訂正履歴（{{ detail.cash_corrections.length }}件）</summary><div v-for="item in detail.cash_corrections" :key="item.id" class="small border-top py-2 mt-2"><strong>{{ formatYen(item.before.room_cash_taken_amount) }} → {{ formatYen(item.after.room_cash_taken_amount) }}</strong><div>{{ item.reason }}</div><div class="text-muted">{{ item.corrected_by_name }}・{{ formatDateTime(item.created_at) }}</div></div></details>
 
-                <div class="border-top mt-3 pt-3">
+                <div v-if="canSettle('pay')" class="border-top mt-3 pt-3">
                   <div class="fw-bold small mb-2">事務所で渡した現金を記録</div>
                   <div class="row g-2">
                     <div class="col-md-4"><label class="form-label small mb-1">金額</label><input v-model.number="officePaymentForm.amount" type="number" min="1" :max="detail.carryover_closing_amount" class="form-control form-control-sm" /></div>
-                    <div class="col-md-4"><label class="form-label small mb-1">受取日</label><input v-model="officePaymentForm.received_on" type="date" class="form-control form-control-sm" /></div>
+                    <div class="col-md-4"><label class="form-label small mb-1">受取日</label><input :disabled="!canSettle('correct')" v-model="officePaymentForm.received_on" type="date" class="form-control form-control-sm" /></div>
                     <div class="col-md-4"><label class="form-label small mb-1">メモ（任意）</label><input v-model="officePaymentForm.memo" type="text" class="form-control form-control-sm" /></div>
                   </div>
                   <div class="small text-muted mt-2">記録後は削除せず、キャスト側の受取履歴にも表示されます。ルームの現金残高には影響しません。</div>
@@ -495,22 +496,22 @@ function createAdjustmentFromCheckout() {
 
               <div class="mb-3">
                 <label class="form-label fw-bold small">メモ</label>
-                <textarea v-model="managerMemoDraft" class="form-control" rows="3"></textarea>
+                <textarea :disabled="!canSettle('manage') && !canSettle('confirm', detail.date) && !canSettle('correct')" v-model="managerMemoDraft" class="form-control" rows="3"></textarea>
               </div>
             </template>
           </div>
           <div class="modal-footer" v-if="detail">
             <button class="btn btn-secondary" @click="closeDetail">閉じる</button>
-            <button v-if="detail.status !== 'SUBMITTED'" class="btn btn-outline-warning" :disabled="actionSaving" @click="resetToSubmitted">
+            <button v-if="canSettle('correct', detail.date) && detail.status !== 'SUBMITTED'" class="btn btn-outline-warning" :disabled="actionSaving" @click="resetToSubmitted">
               未確認に戻す
             </button>
-            <button v-if="detail.status !== 'RETURNED'" class="btn btn-outline-danger" :disabled="actionSaving" @click="markReturned">
+            <button v-if="canSettle('correct', detail.date) && detail.status !== 'RETURNED'" class="btn btn-outline-danger" :disabled="actionSaving" @click="markReturned">
               差戻し
             </button>
-            <button v-if="detail.status !== 'REVIEWED'" class="btn btn-success" :disabled="actionSaving" @click="markReviewed">
+            <button v-if="canSettle('confirm', detail.date) && (detail.status === 'SUBMITTED' || canSettle('correct')) && detail.status !== 'REVIEWED'" class="btn btn-success" :disabled="actionSaving" @click="markReviewed">
               確認済みにする
             </button>
-            <button class="btn btn-primary" :disabled="actionSaving" @click="saveDetail">
+            <button v-if="canSettle('manage') || (canSettle('correct') && detail.cash_handover_recorded && Number(settlementForm.room_cash_taken_amount) !== detail.room_cash_taken_amount)" class="btn btn-primary" :disabled="actionSaving" @click="saveDetail">
               {{ actionSaving ? '保存中...' : '保存' }}
             </button>
           </div>

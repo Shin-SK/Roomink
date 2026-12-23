@@ -21,7 +21,11 @@ from .store_access import get_user_store, is_operation_group_manager, role_in_st
 
 
 def audit_membership(store, user, actor, action, role=""):
-    StoreMembershipEvent.objects.create(store=store, user=user, actor=actor, action=action, role=role)
+    permissions = StoreMembership.objects.filter(store=store, user=user).values_list(
+        "settlement_permissions", flat=True
+    ).first()
+    StoreMembershipEvent.objects.create(store=store, user=user, actor=actor, action=action,
+                                        role=role, settlement_permissions=permissions or [])
 
 
 def require_manager(user, store):

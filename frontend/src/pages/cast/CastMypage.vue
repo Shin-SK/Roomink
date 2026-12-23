@@ -1,4 +1,5 @@
 <script setup>
+import SettlementForecast from '../../components/SettlementForecast.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import LayoutCast from '../../components/LayoutCast.vue'
 import RoomCashPanel from '../../components/RoomCashPanel.vue'
@@ -557,6 +558,15 @@ function formatMonthDay(dateStr) {
           <div class="ca-shift-prompt__hint">出勤2時間前までに確認してください。</div>
         </div>
 
+        <div v-if="!checkoutLoadError && checkoutData?.ledger?.active" class="alert alert-light border">
+          調整金残高　<strong>{{ checkoutData.ledger.balance == null ? '確認中' : formatYen(checkoutData.ledger.balance) }}</strong>（不足はマイナス）
+          <div v-for="m in checkoutData.ledger.refunds" :key="m.month" class="small mt-2">
+            {{ m.month }}分　{{ m.due ? '未返金' : '翌月返金予定' }} {{ formatYen(m.amount) }} ／ 返金済み {{ formatYen(m.accrued - m.amount) }}
+          </div>
+          <div v-if="checkoutData.ledger.missing" class="text-danger">{{ checkoutData.ledger.missing }} の精算を店舗にご確認ください。</div>
+        </div>
+        <SettlementForecast v-if="!checkoutLoadError && checkoutData?.forecasts?.length"
+          :row="checkoutData.forecasts[0]" :date="checkoutData.current_business_date" />
         <div class="rk-section-header ca-bookings-heading">
           <span><i class="ti ti-calendar-event"></i> 本日の予約</span>
           <span class="ca-bookings-count">{{ totalOrders }}件<span v-if="unconfirmedCount > 0" class="ca-bookings-unconfirmed">未確認 {{ unconfirmedCount }}件</span></span>
@@ -758,7 +768,10 @@ function formatMonthDay(dateStr) {
         <div class="rk-section-header"><i class="ti ti-cash-banknote"></i> 調整金</div>
         <div class="card mb-3">
           <div class="card-body">
-            <div v-if="adjustmentsLoading" class="text-muted text-center py-2 small">読み込み中...</div>
+            <div v-if="checkoutData?.ledger?.active">
+              本人残高（不足はマイナス） {{ checkoutData.ledger.balance == null ? '確認中' : formatYen(checkoutData.ledger.balance) }}
+            </div>
+            <div v-else-if="adjustmentsLoading" class="text-muted text-center py-2 small">読み込み中...</div>
             <template v-else>
               <div class="d-flex justify-content-between align-items-center mb-2">
                 <span class="fw-bold">未解消合計</span>

@@ -11,7 +11,7 @@ async function mount(api) {
   const filename = resolve(root, '../src/pages/cast/CastMypage.vue')
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
   const code = compileScript(descriptor, { id: 'attendance-checkout-test' }).content
-    .replace(/import (LayoutCast|RoomCashPanel|CastAttendanceCard) from [^\n]+/g, (_, name) => `const ${name} = {}`)
+    .replace(/import (LayoutCast|RoomCashPanel|CastAttendanceCard|SettlementForecast) from [^\n]+/g, (_, name) => `const ${name} = {}`)
     .replace(/import \{ api \} from [^\n]+/, 'const api = globalThis.__attendanceCheckoutApi')
     .replace(/onMounted\(async \(\) =>/, '(() => {})(async () =>')
     .replace(/from (['"])(\.[^'"]+)\1/g, (_, quote, specifier) => `from ${quote}${pathToFileURL(resolve(dirname(filename), specifier)).href}${quote}`)

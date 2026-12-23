@@ -1,9 +1,10 @@
 <script setup>
+
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api.js'
 
-const props = defineProps({ row: Object, date: String, locked: Boolean })
+const props = defineProps({ row: Object, date: String, locked: Boolean, allowConfirm: Boolean })
 const emit = defineEmits(['saved'])
 const route = useRoute()
 const opened = ref(false)
@@ -69,7 +70,7 @@ async function save() {
       <strong :class="row.remaining_receivable_amount < 0 ? 'text-danger' : 'text-primary'">{{ yen(row.remaining_receivable_amount) }}</strong>
     </div>
     <p class="small text-muted mt-2 mb-0">前回までの未受取＋この日の報酬−ルーム・事務所で受取済みの額。マイナスは受け取り超過です。ポイントはこの報酬・繰越には含みません。</p>
-    <template v-if="!locked && row.can_register_by_store">
+    <template v-if="allowConfirm && !locked && row.can_register_by_store">
       <button type="button" class="btn btn-outline-primary btn-sm mt-3" :disabled="busy" @click="opened = !opened">{{ opened ? '入力を閉じる' : '店舗で受取額を登録' }}</button>
       <form v-if="opened" class="border-top pt-3 mt-3" @submit.prevent="save">
         <p class="small">{{ date }}分として、セラピストさんが実際にルームで受け取った額を登録します。0円の場合も確認して入力してください。本人の代わりにチェックリストへ回答する操作ではありません。</p>

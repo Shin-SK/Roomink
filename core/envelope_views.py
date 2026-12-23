@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CastDailyCheckout, EnvelopeReceipt, EnvelopeReceiptEvent, Store
-from .permissions import IsManager
+from .settlement_access import SettlementAccess, SettlementWriteLock, require_grant
 from .store_access import get_user_store
 from .services.envelope_receipts import digest, state
 from rest_framework.permissions import IsAuthenticated
@@ -19,8 +19,9 @@ from rest_framework.permissions import IsAuthenticated
     get=extend_schema(request=None, responses=OpenApiTypes.OBJECT),
     post=extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT),
 )
-class EnvelopeReceiptsView(APIView):
-    permission_classes = [IsAuthenticated, IsManager]
+class EnvelopeReceiptsView(SettlementWriteLock, APIView):
+    permission_classes = [IsAuthenticated, SettlementAccess]
+    settlement_actions = {"GET": "view", "POST": "collect"}
 
     @transaction.atomic
     def get(self, request):
@@ -52,6 +53,8 @@ class EnvelopeReceiptsView(APIView):
                 return Response({"detail": "同じリクエストIDで別の操作はできません"}, status=409)
             return Response(state(checkout))
         before = state(checkout)
+        if before["received"] or data.get("action") == "clear":
+            require_grant(request, "correct")
         if data.get("source_revision") != before["source_revision"] or data.get("version") != before["version"]:
             return Response({"detail": "内容が更新されました。入力を残して最新内容を確認してください。"}, status=409)
         action = data.get("action")

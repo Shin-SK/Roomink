@@ -1,8 +1,9 @@
 <script setup>
+
 import { ref, watch } from 'vue'
 import { api } from '../api.js'
 
-const props = defineProps({ entry: Object })
+const props = defineProps({ entry: Object, allowCollect: Boolean, allowCorrect: Boolean })
 const emit = defineEmits(['saved'])
 const actual = ref('')
 const memo = ref('')
@@ -63,7 +64,7 @@ async function save(action, matching = false) {
         <span :class="entry.difference_amount ? 'text-danger fw-bold' : 'text-muted'">（{{ entry.difference_amount == null ? '予定額不明・差額未判定' : `差額 ${yen(entry.difference_amount)}` }}）</span>
         <div>{{ entry.reviewed_by }} / {{ dt(entry.reviewed_at) }}</div>
       </div>
-      <template v-if="entry.can_receive || entry.received">
+      <template v-if="allowCollect && (!entry.received || allowCorrect) && (entry.can_receive || entry.received)">
         <label class="d-flex gap-2 align-items-center my-2">
           <input type="checkbox" class="form-check-input mt-0" :checked="entry.received && !entry.needs_reconfirmation" :disabled="busy || conflict || entry.expected_amount == null || (!entry.can_receive && !entry.received)" @change="toggle">
           <span>受領済み{{ entry.needs_reconfirmation ? '（再確認）' : '' }}</span>
