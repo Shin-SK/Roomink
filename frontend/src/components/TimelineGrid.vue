@@ -662,6 +662,7 @@ onBeforeUnmount(() => {
             v-for="item in unavailableBlocks"
             :key="`unavailable-${item.id}`"
             class="rk-unavailable"
+            :class="{ 'rk-turnover': item.type === 'ROOM_TURNOVER' }"
             :data-row="castIndexMap[item.cast_id] ?? 0"
             :data-start="item.start"
             :data-end="item.end"
@@ -669,7 +670,7 @@ onBeforeUnmount(() => {
             @click.stop.prevent
           >
             <span class="rk-unavailable__label">{{ item.type_display }}</span>
-            <span class="rk-unavailable__time">{{ item.start }}〜{{ item.end }}</span>
+            <span class="rk-unavailable__time">{{ item.start }}〜<wbr>{{ item.end }}</span>
             <span v-if="item.memo" class="rk-unavailable__memo">{{ item.memo }}</span>
           </div>
 

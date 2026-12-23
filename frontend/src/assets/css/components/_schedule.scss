@@ -684,6 +684,24 @@
 }
 
 /* 運営が登録した予約不可時間 */
+.rk-unavailable.rk-turnover {
+  container-type: inline-size;
+  padding-inline: 1px;
+  text-align: center;
+
+  .rk-unavailable__label {
+    padding-inline: 2px;
+    line-height: 1.25;
+  }
+
+  .rk-unavailable__time {
+    white-space: normal;
+    text-wrap: balance;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+}
+
 .rk-unavailable {
   position: absolute;
   border-radius: 5px;
