@@ -9,12 +9,34 @@ from datetime import datetime
 from django.core.management.base import CommandError
 from django.db import transaction
 
-from core.models import Customer, LegacyCustomerHistory, Store
+from core.models import Cast, Customer, LegacyCustomerHistory, Store
 from core.utils.phone import normalize_phone
 
 CUSTOMER_HEADERS = ["No", "ID", "名前", "電話番号", "電話番号2", "メールアドレス", "住所", "備考"]
 ORDER_HEADERS = ["No", "顧客ID", "顧客名", "日時", "スタート時間", "受付者", "セラピスト", "コース", "指名", "延長", "割引", "割引料金", "オプション", "交通費", "媒体", "支払", "料金", "セラピスト", "お店", "備考"]
 SOURCE = "rs-spa-20261024"
+
+
+def legacy_record_counts(store_id, customer_id):
+    """Reference records only. The export has neither cast IDs nor completion status."""
+    if not customer_id:
+        return {}
+    histories = LegacyCustomerHistory.objects.filter(
+        store_id=store_id, customer_id=customer_id, customer__store_id=store_id, source=SOURCE,
+    ).values_list("entries", flat=True)
+    by_name = defaultdict(set)
+    for entries in histories:
+        for entry in entries:
+            name = entry.get("therapist")
+            number = entry.get("source_order")
+            if name and name.strip() and number:
+                by_name[name].add(number)
+    if not by_name:
+        return {}
+    matches = defaultdict(list)
+    for name, pk in Cast.objects.filter(store_id=store_id, name__in=by_name).values_list("name", "pk"):
+        matches[name].append(pk)
+    return {ids[0]: len(by_name[name]) for name, ids in matches.items() if len(ids) == 1}
 
 
 def parse_exports(customer_bytes, order_bytes):

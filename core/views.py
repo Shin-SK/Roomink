@@ -134,6 +134,7 @@ from .services.cast_user import (
     update_or_create_cast_with_user,
 )
 from .services.customer_context import resolve_customer
+from .services.legacy_history_import import legacy_record_counts
 from .services.operator_notifications import send_public_booking_test_email
 from .services.pricing import recalculate_order_total
 from .services.compensation import CURRENT_PAY_VERSION, compensation_total
@@ -3514,6 +3515,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             "restrictions": _customer_restriction_context(customer),
             "staff_memo": customer.staff_memo or "",
             "attention_memo": customer.attention_memo or "",
+            "legacy_record_counts": legacy_record_counts(customer.store_id, customer.pk),
             "cast_history": [
                 {
                     "cast_id": row["cast_id"],

@@ -6,8 +6,10 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.models import (
-    Cast, CastCustomerMemo, Course, Customer, Order, Room, Store, UserProfile,
+    Cast, CastCustomerMemo, Course, Customer, LegacyCustomerHistory, Order, Room, Store, UserProfile,
 )
+from core.services.legacy_history_import import SOURCE
+from core.services.operator_notifications import _cast_booking_label
 
 
 User = get_user_model()
@@ -63,6 +65,35 @@ class CustomerReservationContextTest(TestCase):
             end=start + timedelta(minutes=90),
             status=status,
         )
+
+    def test_legacy_records_are_separate_exact_and_scoped(self):
+        record = {"therapist": self.cast.name, "source_order": "1", "memo": "非公開原文"}
+        def history(key, customer, entries):
+            return LegacyCustomerHistory.objects.create(
+                store=self.store, customer=customer, source=SOURCE, legacy_customer_id=key, entries=entries,
+            )
+        history("1", self.customer, [record, record, dict(record, source_order="2"),
+                                     dict(record, therapist=self.cast.name + " ", source_order="3")])
+        history("2", None, [dict(record, source_order="4")])
+        other = Customer.objects.create(store=self.store, display_name="別人", phone="09000000002")
+        history("3", other, [dict(record, source_order="5")])
+        Cast.objects.create(store=self.other_store, name=self.cast.name)
+        path = f"/api/customers/{self.customer.pk}/reservation-context/"
+        response = self.client.get(path)
+        self.assertEqual(response.json()["legacy_record_counts"], {str(self.cast.pk): 2})
+        self.assertEqual(response.data["cast_history"], [])
+        self.assertNotContains(response, "非公開原文")
+        self.assertFalse(Order.objects.exists())
+        order = self.create_order(status=Order.Status.REQUESTED)
+        self.assertIn("（旧システム記録 2件）", _cast_booking_label(order))
+        order.service_recipient_customer = other
+        self.assertIn("（旧システム記録 1件）", _cast_booking_label(order))
+        self.create_order(status=Order.Status.DONE)
+        mixed = self.client.get(path).json()
+        self.assertEqual(mixed["cast_history"][0]["visit_count"], 1)
+        self.assertEqual(mixed["legacy_record_counts"], {str(self.cast.pk): 2})
+        Cast.objects.create(store=self.store, name=self.cast.name)
+        self.assertEqual(self.client.get(path).json()["legacy_record_counts"], {})
 
     def test_context_returns_completed_usage_nomination_and_restrictions(self):
         self.create_order(status=Order.Status.DONE, nomination="本指名")

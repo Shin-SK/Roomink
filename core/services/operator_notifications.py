@@ -6,6 +6,7 @@ from django.core.mail import send_mail
 from django.db.models import Q
 
 from core.models import OperatorNotification, Order
+from core.services.legacy_history_import import legacy_record_counts
 
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,15 @@ def _cast_booking_label(order) -> str:
     if order.is_free_pending:
         return "フリー・担当未定"
     prior_count = _cast_prior_usage_count(order)
-    usage_label = f"利用 {prior_count}回" if prior_count > 0 else "利用なし"
+    legacy = legacy_record_counts(
+        order.store_id, order.service_recipient_customer_id or order.customer_id,
+    ).get(order.cast_id)
+    labels = []
+    if prior_count:
+        labels.append(f"利用 {prior_count}回")
+    if legacy:
+        labels.append(f"旧システム記録 {legacy}件")
+    usage_label = "｜".join(labels) or "利用なし"
     return f"{order.cast.name}（{usage_label}）"
 
 

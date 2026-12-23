@@ -236,6 +236,8 @@ const castHistoryById = computed(() => Object.fromEntries(
   (customerContext.value?.cast_history || []).map(row => [Number(row.cast_id), row]),
 ))
 
+const legacyCounts = computed(() => customerContext.value?.legacy_record_counts || {})
+
 function castHistory(cast) {
   return castHistoryById.value[Number(cast.id)] || null
 }
@@ -910,7 +912,7 @@ function formatYen(n) {
                   :aria-pressed="form.cast === c.id"
                   :class="{
                     active: form.cast === c.id,
-                    'has-customer-history': castHistory(c),
+                    'has-customer-history': castHistory(c) || legacyCounts[c.id],
                     'is-customer-ng': isCustomerNgForCast(c),
                   }"
                   @click="form.cast = c.id"
@@ -929,6 +931,7 @@ function formatYen(n) {
                   <span class="cast-chip__name">{{ c.name }}</span>
                   <span v-if="isCustomerNgForCast(c)" class="cast-chip__customer-ng">個別NG</span>
                   <span v-if="castHistory(c)" class="cast-chip__history">利用 {{ castHistory(c).visit_count }}回</span>
+                  <span v-if="legacyCounts[c.id]" class="cast-chip__history bg-light text-secondary">旧記録 {{ legacyCounts[c.id] }}件</span>
                   <span
                     v-for="label in castHistory(c)?.nomination_labels || []"
                     :key="`${c.id}-${label}`"
@@ -956,7 +959,8 @@ function formatYen(n) {
                       class="cast-usage-pill cast-usage-pill--nomination"
                     >{{ label }}</span>
                   </template>
-                  <span v-else class="cast-usage-pill cast-usage-pill--none">{{ props.completedCorrection ? '過去の利用なし' : '利用なし' }}</span>
+                  <span v-if="legacyCounts[form.cast]" class="cast-usage-pill bg-light text-secondary">旧システム記録 {{ legacyCounts[form.cast] }}件</span>
+                  <span v-else-if="!selectedCastHistory" class="cast-usage-pill cast-usage-pill--none">{{ props.completedCorrection ? '過去の利用なし' : '利用なし' }}</span>
                 </template>
                 <span v-if="isEdit && restrictCastChoices && shiftCastIds && !shiftCastIds.has(Number(form.cast))">（既存担当・出勤候補外）</span>
                 <button v-if="isEdit && restrictCastChoices && !editBaseline?.is_free_pending && editBaseline?.cast && Number(form.cast) !== Number(editBaseline.cast)"
