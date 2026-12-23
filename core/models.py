@@ -66,7 +66,7 @@ class OperationGroup(models.Model):
 
 
 class Store(models.Model):
-    room_handover_enabled = models.BooleanField(default=False, editable=False)
+    room_handover_enabled = models.BooleanField(default=False, db_default=False, editable=False)
     deferred_settlement_from = models.DateField(
         null=True, blank=True,
         help_text="後日経理確認方式の開始営業日。未設定なら従来方式を継続。",
