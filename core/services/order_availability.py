@@ -125,6 +125,11 @@ def build_available_order_slots(
         end_at__gt=window_start,
     ))
     timezone = ZoneInfo(store.timezone)
+    from .handover import GAP, room_orders
+    blockers = []
+    if store.room_handover_enabled:
+        blockers = list(room_orders(store, {s.room_id for s in shifts if s.room_id},
+                                    window_start, window_end).exclude(cast=cast))
     step = timedelta(minutes=slot_minutes)
     duration = timedelta(minutes=duration_minutes or slot_minutes)
     slots_by_start = {}
@@ -137,7 +142,7 @@ def build_available_order_slots(
             day_offset,
         )
 
-    for shift_start, shift_end in shift_intervals:
+    for shift, (shift_start, shift_end) in zip(shifts, shift_intervals):
         slot_start = shift_start
         while slot_start + duration <= shift_end:
             slot_end = slot_start + duration
@@ -158,6 +163,10 @@ def build_available_order_slots(
                     slot_end,
                 )
                 for unavailable in unavailable_times
+            )
+            conflict = conflict or any(
+                o.room_id == shift.room_id and slot_start < o.end + GAP and o.start < slot_end + GAP
+                for o in blockers
             )
             if not conflict and (not_before is None or slot_start > not_before):
                 slots_by_start[slot_start] = {

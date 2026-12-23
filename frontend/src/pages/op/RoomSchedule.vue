@@ -149,6 +149,7 @@ onMounted(async () => {
 
     <div v-else class="position-relative">
       <TimelineGrid
+        :business-date="selectedDate"
         :casts="castsAdapter"
         :orders="ordersAdapter"
         @block-click="onBlockClick"

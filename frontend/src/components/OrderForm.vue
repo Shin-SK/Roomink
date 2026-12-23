@@ -1,7 +1,21 @@
 <script setup>
+async function saveWithWarning(save, payload) {
+  try {
+    return await save(payload)
+  } catch (error) {
+    const first = value => Array.isArray(value) ? value[0] : value
+    const message = first(error.data?.overtime_warning)
+    const token = first(error.data?.confirm_overtime)
+    if (!message || !token) throw error
+    if (!window.confirm(message)) return null
+    return save({ ...payload, confirm_overtime: token })
+  }
+}
+
 import AttentionMemo from './AttentionMemo.vue'
 import { ref, onMounted, computed, watch, useId } from 'vue'
 import { api as defaultApi, normalizePhone } from '../api.js'
+import ReservationTimeInput from './ReservationTimeInput.vue'
 import { reservationDateTime, courseEndTime } from '../reservationTime.js'
 import { changedOrderFields } from '../orderEdit.js'
 
@@ -234,6 +248,8 @@ async function loadCustomerContext(customerId, excludeOrderId = '') {
 const castHistoryById = computed(() => Object.fromEntries(
   (customerContext.value?.cast_history || []).map(row => [Number(row.cast_id), row]),
 ))
+
+const legacyCounts = computed(() => customerContext.value?.legacy_record_counts || {})
 
 function castHistory(cast) {
   return castHistoryById.value[Number(cast.id)] || null
@@ -588,7 +604,8 @@ async function submitCreate() {
 
   submitting.value = true
   try {
-    const order = await api.createOrder(body)
+    const order = await saveWithWarning(api.createOrder, body)
+    if (!order) return
     let confirmationError = ''
     if (props.autoConfirm) {
       try {
@@ -663,7 +680,8 @@ async function submitEdit() {
   try {
     const order = props.completedCorrection
       ? await api.correctOrderAccounting(props.orderId, { ...patch, reason: correctionReason.value.trim() })
-      : await api.updateOrder(props.orderId, patch)
+      : await saveWithWarning(body => api.updateOrder(props.orderId, body), patch)
+    if (!order) return
     emit('updated', { order })
   } catch (e) {
     errorMsg.value = e.message
@@ -868,16 +886,16 @@ function formatYen(n) {
                   <input :id="`${formId}-date`" type="date" class="form-control" v-model="form.startDate" required>
                 </div>
               </div>
-              <div class="col-md-3">
+              <div class="col-md-3" style="min-width: 134px">
                 <div class="mb-3">
                   <label class="form-label" :for="`${formId}-start`">開始時刻</label>
-                  <input :id="`${formId}-start`" type="text" inputmode="text" maxlength="5" placeholder="例: 25:00" class="form-control" v-model="form.startTime" required :aria-describedby="`${formId}-time-help`">
+                  <ReservationTimeInput :id="`${formId}-start`" label="開始時刻" placeholder="25:00" v-model="form.startTime" :aria-describedby="`${formId}-time-help`" />
                 </div>
               </div>
-              <div v-if="isEdit" class="col-md-3">
+              <div v-if="isEdit" class="col-md-3" style="min-width: 134px">
                 <div class="mb-3">
                   <label class="form-label" :for="`${formId}-end`">終了時刻</label>
-                  <input :id="`${formId}-end`" type="text" inputmode="text" maxlength="5" placeholder="例: 26:00" class="form-control" v-model="form.endTime" required :aria-describedby="`${formId}-time-help`">
+                  <ReservationTimeInput :id="`${formId}-end`" label="終了時刻" placeholder="26:00" v-model="form.endTime" :aria-describedby="`${formId}-time-help`" />
                 </div>
               </div>
             </div>
@@ -909,7 +927,7 @@ function formatYen(n) {
                   :aria-pressed="form.cast === c.id"
                   :class="{
                     active: form.cast === c.id,
-                    'has-customer-history': castHistory(c),
+                    'has-customer-history': castHistory(c) || legacyCounts[c.id],
                     'is-customer-ng': isCustomerNgForCast(c),
                   }"
                   @click="form.cast = c.id"
@@ -928,6 +946,7 @@ function formatYen(n) {
                   <span class="cast-chip__name">{{ c.name }}</span>
                   <span v-if="isCustomerNgForCast(c)" class="cast-chip__customer-ng">個別NG</span>
                   <span v-if="castHistory(c)" class="cast-chip__history">利用 {{ castHistory(c).visit_count }}回</span>
+                  <span v-if="legacyCounts[c.id]" class="cast-chip__history bg-light text-secondary">旧記録 {{ legacyCounts[c.id] }}件</span>
                   <span
                     v-for="label in castHistory(c)?.nomination_labels || []"
                     :key="`${c.id}-${label}`"
@@ -955,7 +974,8 @@ function formatYen(n) {
                       class="cast-usage-pill cast-usage-pill--nomination"
                     >{{ label }}</span>
                   </template>
-                  <span v-else class="cast-usage-pill cast-usage-pill--none">{{ props.completedCorrection ? '過去の利用なし' : '利用なし' }}</span>
+                  <span v-if="legacyCounts[form.cast]" class="cast-usage-pill bg-light text-secondary">旧システム記録 {{ legacyCounts[form.cast] }}件</span>
+                  <span v-else-if="!selectedCastHistory" class="cast-usage-pill cast-usage-pill--none">{{ props.completedCorrection ? '過去の利用なし' : '利用なし' }}</span>
                 </template>
                 <span v-if="isEdit && restrictCastChoices && shiftCastIds && !shiftCastIds.has(Number(form.cast))">（既存担当・出勤候補外）</span>
                 <button v-if="isEdit && restrictCastChoices && !editBaseline?.is_free_pending && editBaseline?.cast && Number(form.cast) !== Number(editBaseline.cast)"

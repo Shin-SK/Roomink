@@ -134,6 +134,7 @@ from .services.cast_user import (
     update_or_create_cast_with_user,
 )
 from .services.customer_context import resolve_customer
+from .services.legacy_history_import import legacy_record_counts
 from .services.operator_notifications import send_public_booking_test_email
 from .services.pricing import recalculate_order_total
 from .services.compensation import CURRENT_PAY_VERSION, compensation_total
@@ -1206,7 +1207,8 @@ class OrderViewSet(viewsets.ModelViewSet):
 
             duration = order.course.duration + extension_duration
             new_end = order.start + timedelta(minutes=duration)
-            assignment = find_covering_shift(store, order.cast, order.start, new_end)
+            from .services.handover import operator_shift
+            assignment = operator_shift(store, order.cast, order.start, new_end, request, order)
             if assignment is None and order.room_id is not None:
                 return Response(
                     {"detail": "延長後の終了時刻がキャストのシフトを超えます"},
@@ -3514,6 +3516,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             "restrictions": _customer_restriction_context(customer),
             "staff_memo": customer.staff_memo or "",
             "attention_memo": customer.attention_memo or "",
+            "legacy_record_counts": legacy_record_counts(customer.store_id, customer.pk),
             "cast_history": [
                 {
                     "cast_id": row["cast_id"],
@@ -8755,7 +8758,24 @@ class ShiftEndAlertsView(APIView):
 
     def get(self, request):
         store = get_user_store(request)
+        if store.room_handover_enabled:
+            from .services.handover import end_reminders
+            return Response(end_reminders(store))
+        if request.query_params.get("handover_only"):
+            return Response({"open_alerts": []})
         return Response(evaluate_shift_end_alerts(store))
+
+    @transaction.atomic
+    def post(self, request):
+        from .services.handover import end_reminders
+        store = get_user_store(request)
+        if not store.room_handover_enabled or not isinstance(request.data, dict):
+            return Response(status=404)
+        if not isinstance(request.data.get("shift_id"), int) or not ShiftAssignment.objects.filter(
+            store=store, pk=request.data["shift_id"]
+        ).exists():
+            return Response(status=404)
+        return Response(end_reminders(store, request.data))
 
 
 # ──────────────────────────────────────

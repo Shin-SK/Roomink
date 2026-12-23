@@ -701,7 +701,8 @@ async function saveRecipientCustomerLink() {
                                 class="cast-usage-pill cast-usage-pill--nomination"
                               >{{ label }}</span>
                             </template>
-                            <span v-else class="cast-usage-pill cast-usage-pill--none">{{ order.status === 'DONE' ? '過去の利用なし' : '利用なし' }}</span>
+                            <span v-if="customerContext.legacy_record_counts?.[order.cast]" class="cast-usage-pill bg-light text-secondary">旧システム記録 {{ customerContext.legacy_record_counts[order.cast] }}件</span>
+                            <span v-else-if="!orderCastHistory" class="cast-usage-pill cast-usage-pill--none">{{ order.status === 'DONE' ? '過去の利用なし' : '利用なし' }}</span>
                           </template>
                         </template>
                       </div>

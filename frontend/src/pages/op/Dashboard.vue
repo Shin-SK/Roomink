@@ -90,11 +90,11 @@ const attentionGroups = computed(() => {
       title: castForOrder(order) || 'キャスト未定',
       detail: orderPartyLabel(order),
     })))] : []),
-    ...(shiftEndAlerts.value.length ? [makeAttentionGroup('shift-end', '受付終了の確認', 'warning', 'ti-clock-exclamation', '/op/schedule', shiftEndAlerts.value.map(alert => ({
+    ...(shiftEndAlerts.value.length ? [makeAttentionGroup('shift-end', shiftEndAlerts.value[0].handover ? '退勤確認' : '受付終了の確認', 'warning', 'ti-clock-exclamation', '/op/schedule', shiftEndAlerts.value.map(alert => ({
       id: alert.id,
       time: alert.shift_end_time_extended ? `終了 ${alert.shift_end_time_extended}` : '',
       title: alert.cast_name,
-      detail: `本日 ${alert.valid_order_count}件 / ${formatYen(alert.done_sales)}`,
+      detail: alert.handover ? `予約 ${alert.valid_order_count}件・タイムラインで確認` : `本日 ${alert.valid_order_count}件 / ${formatYen(alert.done_sales)}`,
     })))] : []),
     ...(lineFailed.value.length ? [makeAttentionGroup('line-failed', 'LINE送信失敗', 'danger', 'ti-brand-line', '/op/settings/line', lineFailed.value.map(item => ({
       id: item.id,

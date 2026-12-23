@@ -164,6 +164,17 @@ class OperatorNotificationApiTest(TestCase):
         self.assertIn("しおん（利用 1回）", repeat_note.message)
         self.assertIn("担当：しおん（利用 1回）", mail.outbox[-1].body)
 
+        from core.models import LegacyCustomerHistory
+        from core.services.legacy_history_import import SOURCE
+        LegacyCustomerHistory.objects.create(
+            store=self.store, customer=customer, source=SOURCE, legacy_customer_id="1",
+            entries=[{"therapist": cast.name, "source_order": "101", "memo": "非公開原文"}],
+        )
+        mixed = notify_public_booking_created(repeat_booking)
+        for text in (mixed.message, mail.outbox[-1].body):
+            self.assertIn("しおん（利用 1回｜旧システム記録 1件）", text)
+            self.assertNotIn("非公開原文", text)
+
         free_booking = Order.objects.create(
             store=self.store,
             cast=free_queue,

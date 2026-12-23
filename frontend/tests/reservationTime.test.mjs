@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reservationDateTime, courseEndTime } from '../src/reservationTime.js'
+import { reservationDateTime, courseEndTime, currentMinute, halfWidthTime, timeChoices } from '../src/reservationTime.js'
+
+test('JST line only inside displayed hours, including next year', () => {
+  const minute = time => currentMinute('2026-12-31', Date.parse(time), 12, 25)
+  assert.equal(minute('2026-12-31T02:59Z'), null)
+  assert.equal(minute('2026-12-31T03:00Z'), 720)
+  assert.equal(minute('2026-12-31T16:15Z'), 1515)
+  assert.equal(minute('2026-12-31T17:00Z'), null)
+})
+
+test('five-minute choices include 29:00 and preserve manual minutes', () => {
+  assert.equal(timeChoices.length, 349)
+  assert.equal(timeChoices[0], '00:00')
+  assert.equal(timeChoices[301], '25:05')
+  assert.equal(timeChoices.at(-1), '29:00')
+  assert.equal(halfWidthTime('２5：０７'), '25:07')
+  assert.equal(reservationDateTime('2026-12-23', halfWidthTime('２９：０１')), null)
+})
 
 test('course changes include extensions and preserve extended hours across midnight', () => {
   assert.equal(courseEndTime('14:40', 120), '16:40')
