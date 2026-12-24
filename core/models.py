@@ -112,6 +112,11 @@ class Store(models.Model):
     line_channel_secret = EncryptedTextField(blank=True, default="")
     line_channel_access_token = EncryptedTextField(blank=True, default="")
     line_is_enabled = models.BooleanField(default=False)
+    cast_line_enabled = models.BooleanField(default=True, db_default=True)
+
+    @property
+    def cast_line_active(self):
+        return self.line_is_operational and self.cast_line_enabled
     line_setup_completed_at = models.DateTimeField(null=True, blank=True)
     line_started_at = models.DateTimeField(null=True, blank=True)
     line_morning_enabled = models.BooleanField(default=True)
@@ -332,6 +337,13 @@ class Room(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CastLoginInvitation(models.Model):
+    """Readable only through the manager action, removed on login or password change."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    store = models.ForeignKey(Store, on_delete=models.CASCADE)
+    secret = EncryptedTextField()
 
 
 class Cast(models.Model):

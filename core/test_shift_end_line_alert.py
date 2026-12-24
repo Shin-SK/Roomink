@@ -55,6 +55,14 @@ class ShiftEndLineAlertTest(TestCase):
         return datetime(2026, 8, 16, hour, minute, tzinfo=TOKYO)
 
     @patch("core.services.line_notify.http_requests.post")
+    def test_operations_alert_survives_individual_opt_out(self, post):
+        self.store.cast_line_enabled = False
+        self.store.save(update_fields=["cast_line_enabled"])
+        post.return_value = Mock(status_code=200, text="")
+        self.assertEqual(send_shift_end_line_alerts(self.store, reference_at=self.at(20, 50))["sent"], 1)
+        self.assertEqual(post.call_args.kwargs["json"]["to"], "C-operations-group")
+
+    @patch("core.services.line_notify.http_requests.post")
     def test_open_alert_is_sent_to_operations_recipient_once(self, post):
         post.return_value = Mock(status_code=200, text="")
 

@@ -62,6 +62,8 @@ def handle_cast_registration(text, source, channel_secret, store=None):
             session.save(update_fields=["failed_attempts"])
             return "無効なコードです。マイページの6文字の連携コードをご確認のうえ、再度お試しください。"
         cast = candidates[0]
+        if not cast.store.cast_line_enabled:
+            return None
         cast.line_user_id = user_id
         cast.line_linked_at = now
         try:

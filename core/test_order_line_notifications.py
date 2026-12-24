@@ -69,6 +69,14 @@ class OrderLineNotificationTest(TestCase):
         )
 
     @patch("core.services.line_notify.http_requests.post")
+    def test_individual_switch_blocks_confirmations_without_consuming_retry(self, post):
+        self.store.cast_line_enabled = False
+        self.store.save(update_fields=["cast_line_enabled"])
+        self.assertIsNone(send_order_confirmation_push_once(self.order.pk))
+        post.assert_not_called()
+        self.assertFalse(LineNotificationLog.objects.exists())
+
+    @patch("core.services.line_notify.http_requests.post")
     def test_sends_one_direct_message_without_customer_information(self, post):
         post.return_value = Mock(status_code=200, text="", headers={})
 

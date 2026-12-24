@@ -31,8 +31,25 @@ async function load() {
   }
 }
 
+async function changeNotifications(event) {
+  const enabled = event.target.checked
+  event.target.checked = !enabled
+  if (!window.confirm(enabled
+    ? '個別通知をONにします。LINE連携開始済みの場合、予約確定と出勤の通知が有効になります。'
+    : '個別通知をOFFにします。予約確定と出勤の通知が止まり、未連携の案内も消えます。')) return
+  starting.value = true
+  error.value = ''
+  try {
+    activation.value = await api.setCastLine(enabled)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    starting.value = false
+  }
+}
+
 async function startLine() {
-  if (!window.confirm('LINE連携を開始します。開始後は自動通知とセラピストのLINE連携案内が有効になります。よろしいですか？')) return
+  if (!window.confirm('現在の通知設定でLINE連携を開始します。よろしいですか？')) return
   starting.value = true
   error.value = ''
   try {
@@ -49,7 +66,7 @@ onMounted(load)
 
 <template>
   <LayoutOperator>
-    <template #title>LINE連携開始</template>
+    <template #title>LINE連携・個別通知</template>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
 
@@ -58,6 +75,20 @@ onMounted(load)
     </div>
 
     <div v-else class="activation-wrap">
+      <div v-if="typeof activation.cast_line_enabled === 'boolean'" class="card mb-3">
+        <div class="card-body">
+          <div class="form-check form-switch">
+            <input type="checkbox" role="switch" class="form-check-input" id="castLine"
+              :checked="activation.cast_line_enabled" :disabled="starting" @change="changeNotifications">
+            <label class="form-check-label fw-bold" for="castLine">セラピストへの個別LINE通知</label>
+          </div>
+          <p class="small mt-2 mb-1" v-if="activation.cast_line_enabled">
+            ON ｜ {{ activation.status === 'active' ? '予約確定と出勤の通知を設定に従って送ります。' : 'LINE連携を開始するまで通知は送られません。' }}
+          </p>
+          <p class="small mt-2 mb-1" v-else>OFF ｜ 予約確定・出勤の通知と、未連携の案内を停止しています。</p>
+          <p class="small text-muted mb-0">予約連絡文のコピーと運営宛の退勤確認は引き続き利用できます。連携情報は保持されます。</p>
+        </div>
+      </div>
       <div v-if="activation.status === 'preparing'" class="card activation-card">
         <div class="card-body text-center py-5">
           <div class="status-icon status-icon--preparing mb-3">
@@ -101,13 +132,13 @@ onMounted(load)
           <h5 class="mb-2">LINE連携は開始済みです</h5>
           <p class="text-muted mb-0">
             <template v-if="startedAtLabel">{{ startedAtLabel }}から利用しています。</template>
-            <template v-else>自動通知とセラピストのLINE連携をご利用いただけます。</template>
+            <template v-else>通知は現在の設定に従います。</template>
           </p>
         </div>
       </div>
 
       <p class="small text-muted text-center mt-3 mb-0">
-        停止や設定変更が必要な場合はRoomink運営へご連絡ください。
+        店舗全体のLINE連携を停止する場合はRoomink運営へご連絡ください。
       </p>
     </div>
   </LayoutOperator>

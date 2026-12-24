@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import LayoutOperator from '../../components/LayoutOperator.vue'
 import { api } from '../../api.js'
 import { uploadToCloudinary } from '../../cloudinary.js'
@@ -23,6 +23,39 @@ const showAccountPassword = ref(false)
 const accountSaving = ref(false)
 const accountMessage = ref('')
 const issuedCredentialText = ref('')
+watch(showForm, visible => {
+  if (!visible) {
+    issuedCredentialText.value = ''
+    accountPassword.value = ''
+  }
+})
+
+function credentialMessage(username, password) {
+  return `Roominkのログイン情報です！
+
+ログインURL：${window.location.origin}/login
+ユーザー名：${username}
+パスワード：${password}
+
+ログイン後にパスワードの変更をお願いいたします。`
+}
+
+async function showInvitation() {
+  const id = editingId.value
+  issuedCredentialText.value = ''
+  accountMessage.value = ''
+  accountSaving.value = true
+  try {
+    const data = await api.getCastInvitation(id)
+    if (editingId.value !== id || !showForm.value) return
+    if (data.password) issuedCredentialText.value = credentialMessage(data.username, data.password)
+    else accountMessage.value = '初回ログイン済み、または以前の発行分のため再表示できません。必要な場合のみ再発行してください。'
+  } catch (e) {
+    if (editingId.value === id) formError.value = e.message
+  } finally {
+    accountSaving.value = false
+  }
+}
 
 function emptyForm() {
   return {
@@ -116,6 +149,9 @@ function generateAccountPassword() {
 
 async function provisionAccount() {
   if (!editingId.value || !accountUsername.value.trim() || accountPassword.value.length < 8) return
+  const id = editingId.value
+  if (casts.value.find(c => c.id === id)?.account_enabled &&
+    !window.confirm('現在のパスワードが使えなくなります。仮パスワードを再発行しますか？')) return
   accountSaving.value = true
   accountMessage.value = ''
   issuedCredentialText.value = ''
@@ -125,11 +161,12 @@ async function provisionAccount() {
       username: accountUsername.value.trim(),
       password: temporaryPassword,
     })
+    if (editingId.value !== id || !showForm.value) return await loadCasts()
     accountUsername.value = updated.account_username
     accountMessage.value = updated.account_enabled
       ? 'ログイン情報を保存しました。下の内容を本人へ共有してください。'
       : ''
-    issuedCredentialText.value = `Roominkログイン情報\nユーザー名: ${updated.account_username}\n仮パスワード: ${temporaryPassword}\nログインURL: ${window.location.origin}/login`
+    issuedCredentialText.value = credentialMessage(updated.account_username, temporaryPassword.trim())
     accountPassword.value = ''
     await loadCasts()
   } catch (e) {
@@ -141,8 +178,12 @@ async function provisionAccount() {
 
 async function copyCredentials() {
   if (!issuedCredentialText.value) return
-  await navigator.clipboard.writeText(issuedCredentialText.value)
-  accountMessage.value = 'ログイン情報をコピーしました。'
+  try {
+    await navigator.clipboard.writeText(issuedCredentialText.value)
+    accountMessage.value = 'ログイン情報をコピーしました。本人だけに共有してください。'
+  } catch {
+    accountMessage.value = '下の文章を選択してコピーしてください。'
+  }
 }
 
 async function onAvatarChange(e) {
@@ -199,7 +240,7 @@ async function onSave() {
     if (editingId.value) {
       await api.updateCast(editingId.value, payload)
     } else {
-      await api.createCast({
+      const created = await api.createCast({
         ...payload,
         expense_templates: expenseTemplates.value.map(t => ({
           name: t.name,
@@ -207,6 +248,10 @@ async function onSave() {
           memo: t.memo || '',
         })),
       })
+      await loadCasts()
+      openEdit(created)
+      await showInvitation()
+      return
     }
     showForm.value = false
     await loadCasts()
@@ -505,7 +550,8 @@ async function restoreExpense(h) {
               <td class="text-end">{{ c.course_back_rate }}%</td>
               <td class="text-end">{{ c.option_back_rate ?? (c.option_fullback_enabled ? 100 : 0) }}%</td>
               <td class="text-center">
-                <span v-if="c.line_linked" class="badge bg-success">連携済</span>
+                <span v-if="c.cast_line_enabled === false" class="small text-muted">通知OFF</span>
+                <span v-else-if="c.line_linked" class="badge bg-success">連携済</span>
                 <span v-else class="badge bg-secondary">未連携</span>
               </td>
               <td class="text-end">
@@ -529,6 +575,17 @@ async function restoreExpense(h) {
           </div>
           <div class="modal-body">
             <div v-if="formError" class="alert alert-danger">{{ formError }}</div>
+            <p v-if="!editingId" class="small text-muted">登録と同時に本人用ログインを発行します。初回ログインまでは編集画面から再表示できます。</p>
+            <div v-if="editingId && !casts.find(c => c.id === editingId)?.is_booking_queue" class="mb-3">
+              <button v-if="accountUsername" type="button" class="btn btn-outline-primary"
+                :disabled="accountSaving" @click="showInvitation">ログイン情報を表示（初回ログイン前）</button>
+              <p v-if="accountMessage" role="status" class="small mt-2">{{ accountMessage }}</p>
+              <div v-if="issuedCredentialText" class="border rounded p-2 mt-2">
+                <pre class="small text-wrap text-break">{{ issuedCredentialText }}</pre>
+                <button type="button" class="btn btn-primary btn-sm" @click="copyCredentials">ログイン情報をコピー</button>
+                <button type="button" class="btn btn-link btn-sm" @click="issuedCredentialText = ''">隠す</button>
+              </div>
+            </div>
 
             <div class="mb-3 text-center position-relative">
               <div class="avatar-tap" @click="onAvatarTap" style="cursor: pointer; display: inline-block; position: relative;">
@@ -598,11 +655,10 @@ async function restoreExpense(h) {
 
             <template v-if="editingId">
               <hr class="my-3">
-              <h6 class="mb-1">本人用ログイン</h6>
+              <h6 class="mb-1">本人用ログインの発行・再設定</h6>
               <p class="small text-muted mb-3">
                 キャスト本人へ渡すユーザー名と仮パスワードを発行します。発行済みの場合は仮パスワードを再設定できます。
               </p>
-              <div v-if="accountMessage" class="alert alert-success py-2 small">{{ accountMessage }}</div>
               <div class="mb-2">
                 <label class="form-label small">ユーザー名</label>
                 <input
@@ -646,12 +702,6 @@ async function restoreExpense(h) {
               >
                 {{ accountSaving ? '保存中...' : (casts.find(c => c.id === editingId)?.account_enabled ? '仮パスワードを再設定' : 'ログインを発行') }}
               </button>
-              <div v-if="issuedCredentialText" class="border rounded bg-light p-2 mt-3">
-                <pre class="small mb-2" style="white-space: pre-wrap;">{{ issuedCredentialText }}</pre>
-                <button type="button" class="btn btn-primary btn-sm" @click="copyCredentials">
-                  <i class="ti ti-copy"></i> 共有用にコピー
-                </button>
-              </div>
             </template>
 
             <hr class="my-3">

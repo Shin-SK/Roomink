@@ -1,4 +1,5 @@
 <script setup>
+import { bookingMessage } from '../../bookingMessage.js'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LayoutOperator from '../../components/LayoutOperator.vue'
@@ -129,6 +130,37 @@ const guidance = ref(null)
 const guidanceLoading = ref(false)
 const guidanceError = ref('')
 const copyNotice = ref('')
+const bookingNotice = ref('')
+const manualMessage = ref('')
+const copyingBooking = ref(false)
+watch(order, () => { manualMessage.value = ''; bookingNotice.value = '' })
+
+async function copyBooking() {
+  const id = props.id
+  copyingBooking.value = true
+  manualMessage.value = ''
+  bookingNotice.value = ''
+  try {
+    const latest = await api.getOrder(id)
+    if (id !== props.id) return
+    if (latest.status !== 'CONFIRMED' || latest.cast !== order.value.cast) {
+      bookingNotice.value = '予約状況または担当が変わりました。画面を再読み込みしてください。'
+      return
+    }
+    const message = bookingMessage(latest.start)
+    try {
+      await navigator.clipboard.writeText(message)
+      bookingNotice.value = message.split('\n').at(-1) + ' の連絡文をコピーしました。LINEで送信してください。'
+    } catch {
+      manualMessage.value = message
+      bookingNotice.value = '下の文章を選択してコピーしてください。'
+    }
+  } catch (e) {
+    bookingNotice.value = e.message
+  } finally {
+    copyingBooking.value = false
+  }
+}
 watch(order, () => { guidance.value = null; copyNotice.value = '' })
 
 async function loadGuidance() {
@@ -923,6 +955,13 @@ async function saveRecipientCustomerLink() {
             </div>
           </div>
 
+          <div class="mb-3" v-if="canEdit && order.status === 'CONFIRMED'">
+            <button class="btn btn-primary w-100" :disabled="copyingBooking" @click="copyBooking">
+              <i class="ti ti-copy"></i> セラピストへの予約連絡をコピー
+            </button>
+            <div role="status" class="small mt-1">{{ bookingNotice }}</div>
+            <textarea v-if="manualMessage" class="form-control" rows="7" readonly :value="manualMessage" @focus="$event.target.select()"></textarea>
+          </div>
           <div class="card mb-4" v-if="canEdit && order.status !== 'REQUESTED'">
             <div class="card-header">手動送信用の案内文</div>
             <div class="card-body">

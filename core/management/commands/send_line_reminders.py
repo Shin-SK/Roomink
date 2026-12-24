@@ -50,7 +50,7 @@ class Command(BaseCommand):
                 .select_related("cast")
             )
 
-            for shift in shifts:
+            for shift in (shifts if store.cast_line_enabled else []):
                 shift_start_dt = datetime.combine(today, shift.start_time, tzinfo=tz)
                 # Display existing values without imposing new input validation
                 # (legacy shifts can contain seconds).

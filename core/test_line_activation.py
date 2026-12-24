@@ -81,6 +81,35 @@ class StoreLineActivationApiTest(TestCase):
         self.store.refresh_from_db()
         self.assertIsNone(self.store.line_started_at)
 
+    def test_individual_switch_is_store_scoped_and_does_not_activate_line(self):
+        client = APIClient()
+        path = "/api/op/line-activation/"
+        client.force_authenticate(self.staff)
+        self.assertEqual(client.patch(path, {"cast_line_enabled": False}, format="json").status_code, 403)
+        client.force_authenticate(self.manager)
+        self.assertTrue(client.get(path).data["cast_line_enabled"])
+        self.assertEqual(client.patch(path, {"cast_line_enabled": "false"}, format="json").status_code, 400)
+        self.assertEqual(client.patch(path, {"cast_line_enabled": False}, format="json").data["status"], "ready")
+        self.assertFalse(client.post(path, {}, format="json").data["cast_line_enabled"])
+        self.store.refresh_from_db()
+        self.other_store.refresh_from_db()
+        self.assertTrue(self.other_store.cast_line_enabled)
+        self.assertTrue(self.store.line_is_operational)
+        self.assertFalse(self.store.cast_line_active)
+        user = User.objects.create_user("cast-link")
+        UserProfile.objects.create(user=user, store=self.store, role=UserProfile.Role.CAST)
+        cast = Cast.objects.create(user=user, store=self.store, name="テスト", line_user_id="U-test")
+        client.force_authenticate(user)
+        self.assertFalse(client.get("/api/cast/today/").data["line_enabled"])
+        self.assertEqual(client.get("/api/cast/line-link/").status_code, 403)
+        client.force_authenticate(self.manager)
+        self.assertTrue(client.patch(path, {"cast_line_enabled": True}, format="json").data["cast_line_enabled"])
+        # A fresh request reloads the user, including the cached cast/store relation.
+        client.force_authenticate(User.objects.get(pk=user.pk))
+        self.assertTrue(client.get("/api/cast/today/").data["line_linked"])
+        cast.refresh_from_db()
+        self.assertEqual(cast.line_user_id, "U-test")
+
     def test_staff_cannot_read_or_start_line_activation(self):
         client = APIClient()
         client.force_authenticate(self.staff)

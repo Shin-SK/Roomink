@@ -44,6 +44,37 @@ class CastAccountProvisioningTest(TestCase):
         self.assertTrue(response.data["account_enabled"])
         self.assertEqual(response.data["account_username"], "rs_cast_001")
 
+    def test_create_and_copy_until_login_manager_only(self):
+        from django.db import connection
+        from core.models import CastLoginInvitation
+
+        manager = self.client_as(self.manager)
+        result = manager.post("/api/casts/", {"name": "新規"}, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        cast = Cast.objects.get(pk=result.data["id"])
+        url = f"/api/casts/{cast.pk}/login-invitation/"
+        self.assertTrue(result.data["account_enabled"])
+        first = manager.post(url, {}, format="json")
+        self.assertIn("no-store", first["Cache-Control"])
+        self.assertEqual(first.data, manager.post(url, {}, format="json").data)
+        self.assertTrue(cast.user.check_password(first.data["password"]))
+        self.assertNotIn(first.data["password"], str(manager.get("/api/casts/").data))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT secret FROM core_castlogininvitation")
+            self.assertTrue(cursor.fetchone()[0].startswith("enc:v1:"))
+        other = self.create_operator("other_manager", self.other_store, UserProfile.Role.MANAGER)
+        for user, status in [(other, 404), (self.staff, 403), (cast.user, 403)]:
+            self.assertEqual(self.client_as(user).post(url, {}, format="json").status_code, status)
+        APIClient().force_login(cast.user)
+        self.assertFalse(CastLoginInvitation.objects.exists())
+        self.assertEqual(manager.post(url, {}, format="json").data, {})
+        reset = {"username": cast.user.username, "password": "temporary-pass-123"}
+        self.assertEqual(manager.post(f"/api/casts/{cast.pk}/provision-account/", reset, format="json").status_code, 200)
+        self.assertEqual(manager.post(url, {}, format="json").data, reset)
+        cast.user.set_password("changed-by-user")
+        cast.user.save(update_fields=["password"])
+        self.assertEqual(manager.post(url, {}, format="json").data, {})
+
     def test_manager_can_reset_existing_cast_temporary_password(self):
         cast_user = self.create_operator("existing_cast", self.store, UserProfile.Role.CAST)
         self.cast.user = cast_user

@@ -89,7 +89,7 @@ def send_line_push_once(store_id, shift_assignment_id, message, notification_typ
     """
     with transaction.atomic():
         store = Store.objects.select_for_update().filter(pk=store_id).first()
-        if store is None or not store.line_is_operational:
+        if store is None or not store.cast_line_active:
             return None
         shift = (
             ShiftAssignment.objects.select_for_update()
@@ -125,6 +125,8 @@ def send_line_push(cast, message, shift_assignment, notification_type):
     Returns: LineNotificationLog
     """
     store = cast.store
+    if store and not store.cast_line_enabled:
+        return None
     token = _resolve_token(store)
 
     if not cast.line_user_id:
@@ -295,12 +297,12 @@ def send_order_confirmation_push_once(order_id):
     notification_type = LineNotificationLog.NotificationType.ORDER_CONFIRMED
     with transaction.atomic():
         order = (
-            Order.objects.select_for_update(of=("self",))
+            Order.objects.select_for_update(of=("self", "store"))
             .select_related("store", "cast", "room", "course")
             .filter(pk=order_id, status=Order.Status.CONFIRMED)
             .first()
         )
-        if order is None or not order.store.line_is_operational:
+        if order is None or not order.store.cast_line_active:
             return None
         if LineNotificationLog.objects.filter(
             order=order,

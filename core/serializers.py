@@ -104,7 +104,7 @@ class StoreSerializer(serializers.ModelSerializer):
     class Meta:
         model = Store
         fields = "__all__"
-        read_only_fields = ["deferred_settlement_from"]
+        read_only_fields = ["deferred_settlement_from", "cast_line_enabled"]
 
 
 class RoomSerializer(serializers.ModelSerializer):
@@ -174,6 +174,7 @@ class CastExpenseTemplateInputSerializer(serializers.Serializer):
 
 
 class CastSerializer(serializers.ModelSerializer):
+    cast_line_enabled = serializers.BooleanField(source="store.cast_line_enabled", read_only=True)
     line_linked = serializers.SerializerMethodField()
     account_enabled = serializers.SerializerMethodField()
     account_username = serializers.SerializerMethodField()
@@ -193,7 +194,7 @@ class CastSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "is_booking_queue",
-            "store", "line_user_id", "line_linked_at",
+            "store", "user", "line_user_id", "line_linked_at",
             "preferred_area_1", "preferred_area_2", "preferred_area_3",
             "preferred_area_4", "preferred_area_5",
         ]
@@ -295,6 +296,8 @@ class CastAccountProvisionSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        if attrs["password"].startswith("enc:v1:"):
+            raise serializers.ValidationError({"password": "別の仮パスワードを指定してください。"})
         username = attrs.get("username", "").strip()
         user = User.objects.filter(username=username).first() or User(username=username)
         try:

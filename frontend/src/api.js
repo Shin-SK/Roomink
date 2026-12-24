@@ -270,6 +270,7 @@ export const api = {
   ),
   opOrderCastAck: (id) => request('POST', `/op/orders/${id}/cast-ack/`),
 
+  getCastInvitation: id => request('POST', `/casts/${id}/login-invitation/`, {}),
   provisionCastAccount: (id, body) => request(
     'POST',
     `/casts/${id}/provision-account/`,
@@ -625,6 +626,7 @@ export const api = {
   getLineSettings: () => request('GET', '/op/line-settings/'),
   updateLineSettings: (body) => request('PATCH', '/op/line-settings/', body),
   getLineActivation: () => request('GET', '/op/line-activation/'),
+  setCastLine: enabled => request('PATCH', '/op/line-activation/', { cast_line_enabled: enabled }),
   startLineActivation: () => request('POST', '/op/line-activation/', {}),
 
   // Daily Settlement

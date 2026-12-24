@@ -1610,10 +1610,10 @@ class CastTodayView(APIView):
                 {"id": option.id, "name": option.name, "price": option.price}
                 for option in Option.objects.filter(store=cast.store).order_by("id")
             ],
-            "line_enabled": cast.store.line_is_operational,
-            "line_linked": cast.store.line_is_operational and cast.line_user_id is not None,
-            "line_link_code": cast.line_link_code if cast.store.line_is_operational else "",
-            "line_add_friend_url": cast.store.line_add_friend_url if cast.store.line_is_operational else "",
+            "line_enabled": cast.store.cast_line_active,
+            "line_linked": cast.store.cast_line_active and cast.line_user_id is not None,
+            "line_link_code": cast.line_link_code if cast.store.cast_line_active else "",
+            "line_add_friend_url": cast.store.line_add_friend_url if cast.store.cast_line_active else "",
         })
 
 
@@ -3715,25 +3715,57 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
 class CastViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsManagerOrStaffReadOnlyManagerWrite]
-    queryset = Cast.objects.select_related("user").order_by("name")
+    queryset = Cast.objects.select_related("user", "store").order_by("name")
     serializer_class = CastSerializer
 
     def get_queryset(self):
         store = get_user_store(self.request)
         return super().get_queryset().filter(store=store)
 
+    @transaction.atomic
     def perform_create(self, serializer):
+        from django.utils.crypto import get_random_string
+        from .models import CastLoginInvitation
+
         cast = serializer.save(store=get_user_store(self.request))
-        if cast.user:
-            ensure_user_profile(cast.user, cast.store, role=UserProfile.Role.CAST)
+        if not cast.is_booking_queue:
+            password = get_random_string(16)
+            username = f"cast_{cast.pk}_{get_random_string(6).lower()}"
+            user = provision_cast_account(cast, username, password)
+            CastLoginInvitation.objects.create(user=user, store=cast.store, secret=password)
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"], url_path="login-invitation")
+    def login_invitation(self, request, pk=None):
+        from .models import CastLoginInvitation
+
+        cast = self.get_object()
+        invitation = CastLoginInvitation.objects.filter(
+            store=cast.store, user_id=cast.user_id, user__is_active=True,
+            user__profile__store=cast.store, user__profile__role=UserProfile.Role.CAST,
+        ).first()
+        data = {}
+        if invitation and cast.user.check_password(invitation.secret):
+            data = {"username": cast.user.username, "password": invitation.secret}
+        return Response(data, headers={"Cache-Control": "private, no-store"})
 
     @action(detail=True, methods=["post"], url_path="provision-account")
+    @transaction.atomic
     def provision_account(self, request, pk=None):
-        cast = self.get_object()
+        from .models import CastLoginInvitation
+
+        cast = Cast.objects.select_for_update().get(pk=self.get_object().pk)
+        if cast.is_booking_queue or (cast.user_id and not UserProfile.objects.filter(
+            user_id=cast.user_id, store=cast.store, role=UserProfile.Role.CAST,
+        ).exists()):
+            return Response({"detail": "このアカウントは発行できません。"}, status=400)
         serializer = CastAccountProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            provision_cast_account(cast, **serializer.validated_data)
+            user = provision_cast_account(cast, **serializer.validated_data)
+            CastLoginInvitation.objects.update_or_create(
+                user=user, defaults={"store": cast.store, "secret": serializer.validated_data["password"]},
+            )
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
         cast.refresh_from_db()
@@ -8562,6 +8594,8 @@ def _handle_line_webhook(request, channel_secret, channel_token, store=None):
                 )
                 continue
 
+            if store and not store.cast_line_enabled:
+                continue
             from .services.line_registration import handle_cast_registration
             reply = handle_cast_registration(code, source, channel_secret, store)
             if reply:
@@ -8605,7 +8639,7 @@ class CastLineLinkView(APIView):
         cast = getattr(request.user, "cast_profile", None)
         if cast is None:
             return Response({"detail": "キャストが紐づいていません"}, status=status.HTTP_403_FORBIDDEN)
-        if not cast.store.line_is_operational:
+        if not cast.store.cast_line_active:
             return Response({"detail": "この店舗ではLINE連携を利用していません"}, status=status.HTTP_403_FORBIDDEN)
         return Response({
             "line_link_code": cast.line_link_code,
@@ -8617,7 +8651,7 @@ class CastLineLinkView(APIView):
         cast = getattr(request.user, "cast_profile", None)
         if cast is None:
             return Response({"detail": "キャストが紐づいていません"}, status=status.HTTP_403_FORBIDDEN)
-        if not cast.store.line_is_operational:
+        if not cast.store.cast_line_active:
             return Response({"detail": "この店舗ではLINE連携を利用していません"}, status=status.HTTP_403_FORBIDDEN)
 
         action = request.data.get("action", "regenerate")
@@ -8683,7 +8717,7 @@ class LineAlertsView(APIView):
         )
         # 各 unlinked cast の最初のシフト時間を取得
         unlinked_list = []
-        for c in unlinked:
+        for c in (unlinked if store.cast_line_enabled else []):
             shift = (
                 ShiftAssignment.objects
                 .filter(store=store, date=today, cast_id=c["id"])
@@ -8930,11 +8964,21 @@ class StoreLineActivationView(APIView):
         return {
             "status": activation_status,
             "can_start": activation_status == "ready",
+            "cast_line_enabled": store.cast_line_enabled,
             "started_at": store.line_started_at,
         }
 
     def get(self, request):
         return Response(self._response_data(get_user_store(request)))
+
+    def patch(self, request):
+        enabled = request.data.get("cast_line_enabled")
+        if not isinstance(enabled, bool):
+            return Response({"detail": "個別通知のON・OFFを指定してください。"}, status=400)
+        store = get_user_store(request)
+        store.cast_line_enabled = enabled
+        store.save(update_fields=["cast_line_enabled"])
+        return Response(self._response_data(store))
 
     def post(self, request):
         store = get_user_store(request)

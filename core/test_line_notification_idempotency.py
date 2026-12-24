@@ -63,6 +63,17 @@ class LineNotificationIdempotencyTest(TestCase):
         )
 
     @patch("core.services.line_notify.http_requests.post")
+    def test_individual_off_keeps_operations_push(self, post):
+        from core.services.line_notify import operations_push_is_configured
+        self.store.cast_line_enabled = False
+        self.store.line_operations_recipient_id = "G-test"
+        self.store.line_shift_end_alert_enabled = True
+        self.store.save()
+        self.assertIsNone(self.send_once())
+        post.assert_not_called()
+        self.assertTrue(operations_push_is_configured(self.store))
+
+    @patch("core.services.line_notify.http_requests.post")
     def test_sent_notification_is_not_sent_again(self, post):
         post.return_value = Mock(status_code=200, text="", headers={})
 
