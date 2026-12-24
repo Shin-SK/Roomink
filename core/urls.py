@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .settlement_ledger import LedgerView
+from .evaluation import EvaluationView, MyEvaluationView
 from . import (
     membership_views,
     operation_group_views,
@@ -191,6 +192,8 @@ urlpatterns = [
     path("cast/orders/<int:pk>/complete/", views.CastOrderCompleteView.as_view(), name="cast-order-complete"),
     path("cast/line-link/", views.CastLineLinkView.as_view(), name="cast-line-link"),
     path("cast/points/", views.CastPointSummaryView.as_view(), name="cast-points"),
+    path("evaluations/", views.document_object_api_view(EvaluationView).as_view()),
+    path("cast/evaluations/", views.document_object_api_view(MyEvaluationView).as_view()),
     path("cast/adjustments/", views.CastAdjustmentListView.as_view(), name="cast-adjustments"),
     path("cast/notes/", views.CastNoteListView.as_view(), name="cast-notes"),
     path("cast/", include(cast_sr_router.urls)),

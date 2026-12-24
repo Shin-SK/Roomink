@@ -22,6 +22,7 @@ const types = [
 const editingId = ref(null)
 const castId = ref('')
 const unavailableType = ref('BREAK')
+const hours = ref(null)
 const startTime = ref('12:00')
 const endTime = ref('13:00')
 const memo = ref('')
@@ -33,6 +34,7 @@ function resetForm() {
   editingId.value = null
   castId.value = props.casts[0]?.id || ''
   unavailableType.value = 'BREAK'
+  hours.value = null
   startTime.value = '12:00'
   endTime.value = '13:00'
   memo.value = ''
@@ -43,6 +45,7 @@ function editItem(item) {
   editingId.value = item.id
   castId.value = item.cast_id
   unavailableType.value = item.type
+  hours.value = item.evaluation_hours ?? null
   startTime.value = item.start_time_extended
   endTime.value = item.end_time_extended
   memo.value = item.memo || ''
@@ -62,6 +65,7 @@ async function save() {
     start_time_extended: startTime.value,
     end_time_extended: endTime.value,
     type: unavailableType.value,
+    evaluation_hours: hours.value,
     memo: memo.value,
   }
   try {
@@ -122,7 +126,7 @@ onMounted(resetForm)
             </div>
             <div class="col-md-3">
               <label class="form-label small">種別</label>
-              <select v-model="unavailableType" class="form-select">
+              <select v-model="unavailableType" class="form-select" @change="hours = null">
                 <option v-for="item in types" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
             </div>
@@ -134,6 +138,15 @@ onMounted(resetForm)
               <label class="form-label small">終了</label>
               <input v-model.trim="endTime" class="form-control" placeholder="13:00" pattern="[0-2][0-9]:[0-5][0-9]" required>
             </div>
+            <label v-if="['LATE','EARLY_LEAVE'].includes(unavailableType)" class="col-12 small">
+              評価ポイント
+              <select v-model="hours" class="form-select">
+                <option :value="null">反映しない</option>
+                <option v-if="unavailableType === 'LATE'" :value="0">遅刻のみ記録（減点なし）</option>
+                <option v-for="h in 24" :key="h" :value="h">{{ h }}時間分（−{{ h * 5 }}P）</option>
+              </select>
+              <span v-if="unavailableType === 'LATE' && hours !== null" class="text-danger">この月の無遅刻加点も対象外になります。</span>
+            </label>
             <div class="col-md-9">
               <label class="form-label small">メモ（任意）</label>
               <input v-model="memo" class="form-control" maxlength="500" placeholder="例: 食事休憩">
@@ -153,6 +166,7 @@ onMounted(resetForm)
               <div class="flex-grow-1">
                 <strong>{{ item.cast_name }}</strong>
                 <span class="badge text-bg-secondary ms-2">{{ item.type_display }}</span>
+                <span v-if="item.evaluation_hours != null" class="small ms-2">評価対象 {{ -5 * item.evaluation_hours }}P</span>
                 <div class="small mt-1">{{ item.start_time_extended }}〜{{ item.end_time_extended }}</div>
                 <div v-if="item.memo" class="small text-muted">{{ item.memo }}</div>
               </div>

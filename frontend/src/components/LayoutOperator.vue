@@ -106,6 +106,7 @@ const navItems = computed(() => {
     )
   }
   items.push(
+    { to: '/op/evaluations', icon: 'award', label: '評価ポイント', page: 'evaluations' },
     { to: '/op/point-logs', icon: 'star', label: 'ポイント', page: 'point-logs' },
     { to: '/account/security', icon: 'shield-lock', label: 'ログインと安全', page: 'account-security' },
     { to: '/op/settings', icon: 'settings', label: '設定', page: 'settings' },

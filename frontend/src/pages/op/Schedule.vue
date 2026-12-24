@@ -479,12 +479,17 @@ async function toggleCastAbsence(cast) {
   if (nextAbsent && activeOrderCount > 0) {
     message += `\n\nこの日の予約が${activeOrderCount}件あります。予約は自動キャンセルされません。振替またはキャンセル対応を別途行ってください。`
   }
+  if (isAbsent && shifts.some(shift => shift.evaluate_absence)) {
+    message += '\n勤怠に連動した当欠の減点も解除されます。'
+  }
   if (!window.confirm(message)) return
-
+  const evaluate = nextAbsent && window.confirm(
+    '当欠を評価ポイントにも反映しますか？（−10P）\nキャンセルすると勤怠だけを登録します。手動登録済みの欠勤はそちらを優先します。'
+  )
   absenceUpdatingCastId.value = cast.id
   try {
     await Promise.all(shifts.map(shift => (
-      api.updateShift(shift.id, { is_absent: nextAbsent })
+      api.updateShift(shift.id, { is_absent: nextAbsent, evaluate_absence: evaluate })
     )))
     await fetchSchedule()
   } catch (e) {

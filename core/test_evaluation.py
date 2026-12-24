@@ -1,0 +1,124 @@
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from .models import (Cast, Course, Customer, EvaluationEntry, Order, PointLog,
+                     ShiftAssignment, Store, UserProfile)
+
+
+class EvaluationTest(TestCase):
+    url = "/api/evaluations/"
+    blocks = "/api/cast-unavailable-times/"
+
+    def setUp(self):
+        self.store = Store.objects.create(name="評価テスト")
+        self.staff = self.login("staff")
+        self.owner = self.login("cast")
+        self.cast = Cast.objects.create(store=self.store, name="テスト",
+                                        user=get_user_model().objects.get(username="cast"))
+        self.scope = dict(store=self.store, cast=self.cast)
+        self.day = date(2024, 2, 28)
+        self.start = datetime(2024, 2, 28, 12, tzinfo=ZoneInfo("Asia/Tokyo"))
+
+    def login(self, role):
+        user = get_user_model().objects.create_user(role)
+        UserProfile.objects.create(user=user, store=self.store, role=role)
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def row(self):
+        return self.staff.get(self.url, {"month": "2024-02"}).data["rows"][0]
+
+    def test_boundary_and_owner_scope(self):
+        self.store.business_day_boundary_hour = 3
+        self.store.save()
+        start = datetime(2024, 3, 1, 4, tzinfo=ZoneInfo("Asia/Tokyo"))
+        body = dict(cast=self.cast.pk, type="LATE", start_at=start.isoformat(),
+                    end_at=(start + timedelta(minutes=30)).isoformat(), evaluation_hours=1)
+        result = self.staff.post(self.blocks, body, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(self.row()["total"], 0)
+        self.assertEqual(self.staff.get(self.url, {"month": "2024-03"}).data["rows"][0]["total"], -5)
+        self.assertEqual(self.staff.get("/api/cast/evaluations/").status_code, 403)
+        self.assertEqual(self.staff.get(self.url, {"month":"2024-13"}).status_code, 400)
+
+    def test_month_end_late_and_reversal(self):
+        for offset, hour in [(0, 10), (0, 14), (1, 10), (-1, 10), (-2, 10)]:
+            ShiftAssignment.objects.create(**self.scope, date=self.day + timedelta(days=offset),
+                start_time=f"{hour}:00", end_time="17:00", is_absent=offset == -1,
+                clocked_in_at=None if offset == -2 else self.start + timedelta(days=offset))
+        with patch("core.evaluation.current_day", return_value=date(2024, 2, 29)):
+            self.assertEqual((self.row()["total"], self.row()["bonus"]), (0, 2))
+        self.assertEqual(self.row()["total"], 2)
+        body = dict(cast=self.cast.pk, type="LATE", start_at=self.start.isoformat(),
+                    end_at=(self.start + timedelta(hours=1)).isoformat())
+        response = self.staff.post(self.blocks, body, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        url = self.blocks + str(response.data["id"]) + "/"
+        self.assertEqual(self.row()["total"], 2)
+        for hours, total in [(1, -5), (0, 0), (None, 2)]:
+            self.assertEqual(self.staff.patch(url, {"evaluation_hours": hours}, format="json").status_code, 200)
+            self.assertEqual(self.row()["total"], total)
+        self.staff.patch(url, {"evaluation_hours": 1, "type": "EARLY_LEAVE"}, format="json")
+        self.assertEqual(self.row()["total"], -3)
+        self.staff.delete(url)
+        self.assertEqual(self.row()["total"], 2)
+
+    def test_access_adjustments_and_void(self):
+        other = Cast.objects.create(store=Store.objects.create(name="別店舗"), name="別人")
+        body = dict(cast=self.cast.pk, date="2024-02-28", reason="急募出勤", points=999)
+        self.assertEqual(self.owner.get(self.url).status_code, 403)
+        self.assertEqual(self.owner.post(self.url, body).status_code, 403)
+        self.assertEqual(self.staff.post(self.url, dict(body, cast=other.pk)).status_code, 404)
+        result = self.staff.post(self.url, body)
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(self.staff.post(self.url, body).status_code, 400)
+        self.assertEqual(self.row()["total"], 3)
+        Cast.objects.create(store=self.store, name="他の人")
+        mine = self.owner.get("/api/cast/evaluations/?month=2024-02&cast=999").data["rows"]
+        self.assertEqual([r["id"] for r in mine], [self.cast.pk])
+        self.assertNotIn("entry", mine[0]["history"][0])
+        self.assertEqual(self.staff.post(self.url, {"void": result.data["id"]}).status_code, 200)
+        self.assertTrue(EvaluationEntry.objects.get().voided_at)
+        self.assertEqual(mine[0]["total"], 3)
+        self.assertFalse(PointLog.objects.exists())
+        self.assertEqual(self.row()["total"], 0)
+
+    def test_absence_requires_confirmation_and_counts_once(self):
+        shifts = [ShiftAssignment.objects.create(**self.scope, date=self.day,
+                  start_time=start, end_time=end) for start, end in
+                  [("10:00", "12:00"), ("14:00", "17:00")]]
+        urls = [f"/api/shifts/{s.pk}/" for s in shifts]
+        for url in urls:
+            response = self.staff.patch(url, {"is_absent": True}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.row()["total"], 0)
+        for url in urls:
+            self.staff.patch(url, {"is_absent": True, "evaluate_absence": True}, format="json")
+        self.assertEqual(self.row()["total"], -10)
+        body = dict(cast=self.cast.pk, date="2024-02-28", reason="無欠")
+        self.assertEqual(self.staff.post(self.url, body).status_code, 400)
+        for url in urls:
+            self.staff.patch(url, {"is_absent": False}, format="json")
+        self.assertEqual(self.row()["total"], 0)
+        self.assertEqual(self.staff.post(self.url, body).status_code, 201)
+        self.staff.patch(urls[0], {"is_absent": True, "evaluate_absence": True}, format="json")
+        self.assertEqual(self.row()["total"], -20)
+
+    def test_completed_business_day_and_cancellation(self):
+        start = datetime(2024, 3, 1, 1, tzinfo=ZoneInfo("Asia/Tokyo"))
+        order = Order.objects.create(**self.scope, start=start, end=start + timedelta(hours=1),
+            course=Course.objects.create(store=self.store, name="テスト", price=100, duration=60),
+            customer=Customer.objects.create(store=self.store, phone="00000000000"),
+            status="DONE", nomination_fee_name="本指名", extension_duration=30)
+        self.assertEqual(self.row()["total"], 7)
+        for label, total in [("姫予約", 7), ("指名", 4), ("フリー", 2)]:
+            Order.objects.filter(pk=order.pk).update(nomination_fee_name=label)
+            self.assertEqual(self.row()["total"], total)
+        Order.objects.filter(pk=order.pk).update(status="CANCELLED")
+        self.assertEqual(self.row()["total"], 0)

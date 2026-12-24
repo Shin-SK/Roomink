@@ -363,6 +363,8 @@ export const api = {
   deleteMedium: (id) => request('DELETE', `/media/${id}/`),
 
   // PointLogs
+  evaluations: (mine, month) => request('GET', `/${mine ? 'cast/' : ''}evaluations/?month=${encodeURIComponent(month)}`),
+  adjustEvaluation: (body) => request('POST', '/evaluations/', body),
   getPointLogs: (params = '') => listRequest('GET', `/point-logs/${params ? '?' + params : '?limit=500'}`),
   createPointLog: (body) => request('POST', '/point-logs/', body),
   updatePointLog: (id, body) => request('PATCH', `/point-logs/${id}/`, body),

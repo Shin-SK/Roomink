@@ -523,6 +523,7 @@ class ShiftAssignment(models.Model):
     clocked_out_at = models.DateTimeField(null=True, blank=True)
     daily_memo = models.TextField(blank=True, default="", help_text="その日だけのメモ")
     is_absent = models.BooleanField(default=False, help_text="当欠フラグ")
+    evaluate_absence = models.BooleanField(default=False, db_default=False)
     confirmed_at = models.DateTimeField(
         null=True, blank=True,
         help_text="キャストによる出勤確認（事前）日時。Phase 3-B-1。clocked_in_at（実打刻）とは別概念。",
@@ -579,6 +580,8 @@ class CastUnavailableTime(models.Model):
     start_at = models.DateTimeField()
     end_at = models.DateTimeField()
     type = models.CharField(max_length=12, choices=Type.choices)
+    # NULL = 評価対象外。0 は遅刻のみ記録し、時間単位の減点なし。
+    evaluation_hours = models.PositiveSmallIntegerField(null=True, blank=True)
     memo = models.TextField(blank=True, default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1904,6 +1907,23 @@ class DailySettlementAuditEvent(models.Model):
 
     def __str__(self):
         return f"DailySettlement#{self.settlement_id} {self.action}"
+
+
+class EvaluationEntry(models.Model):
+    """Manual adjustments only. Never enters the settlement ledger."""
+    store = models.ForeignKey(Store, on_delete=models.CASCADE)
+    cast = models.ForeignKey(Cast, on_delete=models.PROTECT)
+    date = models.DateField()
+    reason = models.CharField(max_length=40)
+    points = models.SmallIntegerField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    voided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                  related_name="+", null=True)
+    voided_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["store", "date", "cast"])]
 
 
 class PointLog(models.Model):

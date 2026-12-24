@@ -1,4 +1,5 @@
 <script setup>
+import EvaluationPanel from '../../components/EvaluationPanel.vue'
 import SettlementForecast from '../../components/SettlementForecast.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import LayoutCast from '../../components/LayoutCast.vue'
@@ -745,6 +746,7 @@ function formatMonthDay(dateStr) {
         <div class="rk-section-header"><i class="ti ti-cash-banknote"></i> 精算</div>
         <RoomCashPanel v-if="todayBusinessDate" ref="checkoutRoomCashPanel" :date="todayBusinessDate" cast-mode />
 
+        <EvaluationPanel mine />
         <!-- ポイントカード -->
         <div v-if="totalPoints !== 0 || pointHistory.length" class="card mb-3">
           <div class="card-body">

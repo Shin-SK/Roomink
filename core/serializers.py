@@ -990,6 +990,10 @@ class ShiftAssignmentSerializer(serializers.ModelSerializer):
         date = data.get("date", getattr(self.instance, "date", None))
         cast = data.get("cast", getattr(self.instance, "cast", None))
         start_time = data.get("start_time", getattr(self.instance, "start_time", None))
+        if not data.get("is_absent", getattr(self.instance, "is_absent", False)):
+            data["evaluate_absence"] = False
+        elif self.instance and (cast != self.instance.cast or date != self.instance.date):
+            data["evaluate_absence"] = False
         start_day_offset = data.get(
             "start_day_offset",
             getattr(self.instance, "start_day_offset", 0),
@@ -1181,6 +1185,7 @@ class ShiftAssignmentSerializer(serializers.ModelSerializer):
 
 
 class CastUnavailableTimeSerializer(serializers.ModelSerializer):
+    evaluation_hours = serializers.IntegerField(required=False, allow_null=True, min_value=0, max_value=24)
     cast_name = serializers.CharField(source="cast.name", read_only=True)
     type_display = serializers.CharField(source="get_type_display", read_only=True)
     created_by_name = serializers.SerializerMethodField()
@@ -1193,6 +1198,7 @@ class CastUnavailableTimeSerializer(serializers.ModelSerializer):
         model = CastUnavailableTime
         fields = [
             "id", "cast", "cast_name", "start_at", "end_at", "type", "type_display",
+            "evaluation_hours",
             "memo", "created_by", "created_by_name", "updated_by", "updated_by_name",
             "created_at", "updated_at", "business_date", "start_time_extended",
             "end_time_extended",
@@ -1214,6 +1220,11 @@ class CastUnavailableTimeSerializer(serializers.ModelSerializer):
         start_time_extended = data.get("start_time_extended")
         end_time_extended = data.get("end_time_extended")
         extended_fields = (business_date, start_time_extended, end_time_extended)
+        kind = data.get("type", getattr(self.instance, "type", None))
+        if self.instance and kind != self.instance.type:
+            data.setdefault("evaluation_hours", None)
+        if data.get("evaluation_hours") is not None and kind not in ("LATE", "EARLY_LEAVE"):
+            raise serializers.ValidationError("評価対象は遅刻・早退のみです")
         if any(value is not None for value in extended_fields):
             if not all(value is not None for value in extended_fields):
                 raise serializers.ValidationError(
@@ -2482,7 +2493,7 @@ class ScheduleShiftSerializer(serializers.ModelSerializer):
             "start_time", "start_day_offset", "start_time_extended",
             "end_time", "end_day_offset", "end_time_extended",
             "clocked_in_at", "clocked_out_at", "confirmed_at",
-            "daily_memo", "is_absent",
+            "daily_memo", "is_absent", "evaluate_absence",
         ]
 
     def get_start_time_extended(self, obj) -> str:
@@ -2527,6 +2538,7 @@ class ScheduleOrderSerializer(serializers.Serializer):
 
 
 class ScheduleUnavailableTimeSerializer(serializers.Serializer):
+    evaluation_hours = serializers.IntegerField(allow_null=True)
     id = serializers.IntegerField()
     cast_id = serializers.IntegerField()
     cast_name = serializers.CharField()
@@ -2664,6 +2676,7 @@ def build_schedule_data(store, date):
             ),
             "type": unavailable.type,
             "type_display": unavailable.get_type_display(),
+            "evaluation_hours": unavailable.evaluation_hours,
             "memo": unavailable.memo,
         }
         for unavailable in unavailable_times

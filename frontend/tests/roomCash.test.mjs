@@ -287,6 +287,7 @@ test('checkout submission and service completion refresh the real cash panel thr
   const parent = await mountPanel(api, {}, '../src/pages/cast/CastMypage.vue', code => code
     .replace(/import LayoutCast from [^\n]+/, 'const LayoutCast = {}')
     .replace(/import RoomCashPanel from [^\n]+/, 'const RoomCashPanel = {}')
+    .replace(/import EvaluationPanel from [^\n]+/, 'const EvaluationPanel = {}')
     .replace(/import SettlementForecast from [^\n]+/, 'const SettlementForecast = {}')
     .replace(/import CastAttendanceCard from [^\n]+/, 'const CastAttendanceCard = {}')
     .replace(/onMounted\(async \(\) =>/, '(() => {})(async () =>'))
@@ -331,6 +332,7 @@ test('deferred checkout sends a checklist without turning an empty amount into z
   }, {}, '../src/pages/cast/CastMypage.vue', code => code
     .replace(/import LayoutCast from [^\n]+/, 'const LayoutCast = {}')
     .replace(/import RoomCashPanel from [^\n]+/, 'const RoomCashPanel = {}')
+    .replace(/import EvaluationPanel from [^\n]+/, 'const EvaluationPanel = {}')
     .replace(/import SettlementForecast from [^\n]+/, 'const SettlementForecast = {}')
     .replace(/import CastAttendanceCard from [^\n]+/, 'const CastAttendanceCard = {}')
     .replace(/onMounted\(async \(\) =>/, '(() => {})(async () =>'))
@@ -354,6 +356,7 @@ test('submitted optional checklist uses current calculation instead of its old s
   const parent = await mountPanel({}, {}, '../src/pages/cast/CastMypage.vue', code => code
     .replace(/import LayoutCast from [^\n]+/, 'const LayoutCast = {}')
     .replace(/import RoomCashPanel from [^\n]+/, 'const RoomCashPanel = {}')
+    .replace(/import EvaluationPanel from [^\n]+/, 'const EvaluationPanel = {}')
     .replace(/import SettlementForecast from [^\n]+/, 'const SettlementForecast = {}')
     .replace(/import CastAttendanceCard from [^\n]+/, 'const CastAttendanceCard = {}')
     .replace(/onMounted\(async \(\) =>/, '(() => {})(async () =>'))

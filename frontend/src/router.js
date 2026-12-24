@@ -120,6 +120,7 @@ const routes = [
   { path: '/op/daily-settlement', name: 'daily-settlement', component: DailySettlement, meta: { managerOnly: true, settlement: 'view' } },
   { path: '/op/sales', name: 'sales', component: Sales, meta: { managerOnly: true } },
   { path: '/op/sales-summary', name: 'sales-summary', component: SalesSummary, meta: { managerOnly: true } },
+  { path: '/op/evaluations', name: 'evaluations', component: () => import('./pages/op/Evaluations.vue') },
   { path: '/op/point-logs', name: 'point-logs', component: PointLogs },
   { path: '/op/settings', name: 'settings', component: Settings },
   { path: '/op/settings/setup', name: 'settings-setup', component: SettingsSetup, meta: { superuserOnly: true } },

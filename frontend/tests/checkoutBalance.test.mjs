@@ -35,6 +35,7 @@ test('checkout uses live input on new and returned forms, and recorded payments 
   const code = compileScript(descriptor, { id: 'checkout-balance-test' }).content
     .replace(/import LayoutCast from [^\n]+/, 'const LayoutCast = {}')
     .replace(/import RoomCashPanel from [^\n]+/, 'const RoomCashPanel = {}')
+    .replace(/import EvaluationPanel from [^\n]+/, 'const EvaluationPanel = {}')
     .replace(/import SettlementForecast from [^\n]+/, 'const SettlementForecast = {}')
     .replace(/import CastAttendanceCard from [^\n]+/, 'const CastAttendanceCard = {}')
     .replace(/import \{ api \} from [^\n]+/, 'const api = {}')
