@@ -44,6 +44,11 @@ test('sales refresh serializes requests, coalesces filters and ignores stale res
   await latest
   assert.equal(vm.runInContext('data.value.total_sales', context), 2)
   assert.equal(vm.runInContext('loading.value', context), false)
+  const run = expression => vm.runInContext(expression, context)
+  run("currentBusinessDate.value = '2024-03-01'; filterCast.value = '5'")
+  assert.equal(run('shiftMonth(-1); buildParams()'), 'date_from=2024-02-01&date_to=2024-02-29&cast=5')
+  assert.equal(run('shiftMonth(-2); buildParams()'), 'date_from=2023-12-01&date_to=2023-12-31&cast=5')
+  assert.equal(run('shiftMonth(3); buildParams()'), 'range=month&cast=5')
   dispose()
   await vm.runInContext('fetchDashboard()', context)
   assert.equal(calls.length, 2, 'leaving the page must stop queued refreshes')

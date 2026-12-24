@@ -1,5 +1,6 @@
 import csv
 import io
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from django.db.models import Sum, Count
@@ -25,6 +26,21 @@ def get_done_orders_for_business_range(store, date_from, date_to):
         start__gte=range_start,
         start__lt=range_end,
     )
+
+
+def nomination_label(order):
+    """Classify the saved selection, including free-of-charge designations and web orders."""
+    label = order.nomination_fee_name.strip()
+    if label in {"フリー", "指名なし", "指名無し"}:
+        return None
+    if label:
+        return label
+    return "指名（区分不明）" if order.nomination_fee_id or order.nomination_fee_price else None
+
+
+def count_rows(counts):
+    return [{"name": name, "count": value} for name, value in
+            sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
 
 
 def settlement_store_share(row):
@@ -231,7 +247,15 @@ def get_sales_dashboard(store, date_from, date_to, cast_id=None, room_id=None, p
     fee_rates = payment_fee_rates(store)
     payment_labels = dict(Order.PaymentMethod.choices)
     payment_map = {}
+    courses = Counter()
+    nominations = Counter()
+    cast_nominations = defaultdict(Counter)
     for order in qs:
+        courses[order.course_name.strip() or "コース未設定"] += 1
+        label = nomination_label(order)
+        if label:
+            nominations[label] += 1
+            cast_nominations[order.cast_id][label] += 1
         order_summary = payment_financial_summary(store, [order])
         for method, sales, surcharge in payment_parts(order):
             entry = payment_map.setdefault(method, {
@@ -297,6 +321,7 @@ def get_sales_dashboard(store, date_from, date_to, cast_id=None, room_id=None, p
             "cast_id": cast.id,
             "cast_name": cast.name,
             "orders": row["orders"],
+            "nominations": count_rows(cast_nominations[cast.id]),
             "sales": row["sales"] or 0,
             "course_sales": course_sales,
             "options_sales": options_sales,
@@ -382,6 +407,8 @@ def get_sales_dashboard(store, date_from, date_to, cast_id=None, room_id=None, p
         "by_cast": by_cast,
         "by_room": by_room,
         "by_area": by_area,
+        "course_counts": count_rows(courses),
+        "nomination_counts": count_rows(nominations),
         "by_day": by_day,
     }
 

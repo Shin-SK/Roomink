@@ -86,6 +86,33 @@ class SalesCastDetailApiTest(TestCase):
             f"?date_from=2026-10-07&date_to=2026-10-07&cast={self.cast.id}"
         )
 
+    def test_monthly_counts_use_business_date_and_saved_categories(self):
+        from datetime import timedelta
+        url = "/api/op/sales-dashboard/?date_from=2026-10-01&date_to=2026-10-31"
+        for day, hour, name, status in [
+            (1, 0, "フリー", "DONE"), (1, 2, "本指名", "DONE"),
+            (1, 5, "翌月", "DONE"), (2, 0, "取消", "CANCELLED"),
+            (2, 2, "未会計", "CONFIRMED"),
+        ]:
+            start = datetime(2026, 11 if day == 1 else 10, day, hour, tzinfo=TOKYO)
+            Order.objects.create(store=self.store, cast=self.cast, course=self.course,
+                room=self.room, customer=self.customer, course_name="旧60分", course_price=8000,
+                start=start, end=start + timedelta(hours=1), nomination_fee_name=name,
+                nomination_fee_price=0, status=status, payment_method="CASH", total_price=8000)
+        result = self.manager_client.get(url).data
+        self.assertEqual(result["total_orders"], 3)
+        self.assertEqual(result["course_counts"], [
+            {"name": "旧60分", "count": 2}, {"name": "100分コース", "count": 1}])
+        self.assertEqual(result["nomination_counts"], result["by_cast"][0]["nominations"])
+        self.assertEqual({r["name"]: r["count"] for r in result["nomination_counts"]},
+                         {"写真指名": 1, "本指名": 1})
+        card = self.manager_client.get(url + "&payment_method=CARD").data
+        self.assertEqual(card["nomination_counts"], [{"name": "写真指名", "count": 1}])
+        self.assertEqual(card["course_counts"], [{"name": "100分コース", "count": 1}])
+        other = Cast.objects.create(store=Store.objects.create(name="別店"), name="他店")
+        self.assertFalse(self.manager_client.get(url + f"&cast={other.pk}").data["course_counts"])
+        self.assertEqual(self.staff_client.get(url).status_code, 403)
+
     def test_manager_can_read_order_and_breakdown_detail(self):
         response = self.manager_client.get(self.url)
 

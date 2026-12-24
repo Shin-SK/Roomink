@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import LayoutOperator from '../../components/LayoutOperator.vue'
+import MonthlyBookings from '../../components/MonthlyBookings.vue'
 import { api } from '../../api.js'
 import { getAuthRole } from '../../router.js'
 
@@ -27,6 +28,15 @@ const today = toLocalDateString(new Date())
 const currentBusinessDate = ref(today)
 const range = ref('today')
 const selectedDate = ref(today)
+const selectedMonth = ref('')
+const currentMonth = computed(() => currentBusinessDate.value.slice(0, 7))
+const activeMonth = computed(() => selectedMonth.value || currentMonth.value)
+
+function shiftMonth(step) {
+  const [year, month] = activeMonth.value.split('-').map(Number)
+  const next = toLocalDateString(new Date(year, month - 1 + step, 1)).slice(0, 7)
+  selectedMonth.value = next === currentMonth.value ? '' : next
+}
 const dateFrom = ref('')
 const dateTo = ref('')
 const filterCast = ref('')
@@ -59,6 +69,11 @@ const selectedDateLabel = computed(() => {
 })
 
 function buildDateParams() {
+  if (range.value === 'month' && activeMonth.value !== currentMonth.value) {
+    const [year, month] = activeMonth.value.split('-').map(Number)
+    const end = toLocalDateString(new Date(year, month, 0))
+    return `date_from=${activeMonth.value}-01&date_to=${end}`
+  }
   if (range.value === 'day') {
     return `date_from=${selectedDate.value}&date_to=${selectedDate.value}`
   }
@@ -125,6 +140,8 @@ async function fetchDashboard() {
     if (range.value === 'today' && data.value?.date_from) {
       currentBusinessDate.value = data.value.date_from
       selectedDate.value = data.value.date_from
+    } else if (range.value === 'month' && params.startsWith('range=month') && response?.date_to) {
+      currentBusinessDate.value = response.date_to
     }
   } catch (e) {
     if (requestId !== dashboardRequestId) return
@@ -178,7 +195,7 @@ function formatYen(n) {
   return `¥${Number(n || 0).toLocaleString()}`
 }
 
-watch([range, selectedDate, dateFrom, dateTo, filterCast, filterRoom, filterPaymentMethod], () => {
+watch([range, selectedDate, selectedMonth, dateFrom, dateTo, filterCast, filterRoom, filterPaymentMethod], () => {
   clearTimeout(dashboardRefreshTimer)
   dashboardRequestId += 1
   detailRequestId += 1
@@ -245,12 +262,18 @@ onMounted(async () => {
               @click="shiftDay(1)"
             >翌日 <i class="ti ti-chevron-right"></i></button>
             <button
-              v-for="r in [{key:'week',label:'今週'},{key:'month',label:'今月'},{key:'custom',label:'期間指定'}]"
+              v-for="r in [{key:'week',label:'今週'},{key:'month',label:'月別分析'},{key:'custom',label:'期間指定'}]"
               :key="r.key"
               class="btn btn-sm"
               :class="range === r.key ? 'btn-dark' : 'btn-outline-dark'"
               @click="range = r.key"
             >{{ r.label }}</button>
+          </div>
+          <div v-if="range === 'month'" class="month-nav mb-3">
+            <button aria-label="前月" @click="shiftMonth(-1)"><i class="ti ti-chevron-left"></i></button>
+            <strong>{{ activeMonth.slice(0, 4) }}年{{ Number(activeMonth.slice(5)) }}月</strong>
+            <button aria-label="翌月" :disabled="activeMonth >= currentMonth" @click="shiftMonth(1)"><i class="ti ti-chevron-right"></i></button>
+            <button :disabled="activeMonth === currentMonth" @click="selectedMonth = ''">今月</button>
           </div>
           <div v-if="range === 'day' || range === 'today'" class="selected-sales-date mb-3">
             <i class="ti ti-calendar-event"></i>
@@ -299,8 +322,9 @@ onMounted(async () => {
 
           <template v-else-if="data">
             <div class="text-muted small mb-2">
-              集計期間: {{ data.date_from }} 〜 {{ data.date_to }}（DONE注文のみ）
+              {{ data.date_from }} 〜 {{ data.date_to }}（会計確定分のみ）
             </div>
+            <MonthlyBookings v-if="range === 'month' && data.course_counts" :data="data" />
 
             <!-- サマリーカード -->
             <div class="row g-2 mb-4">
@@ -686,6 +710,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.month-nav { display:flex; align-items:center; gap:8px; color:#163d43; }
+.month-nav strong { min-width:7.4em; text-align:center; }
+.month-nav button { border:1px solid #d7e5e4; background:white; border-radius:10px; min-width:38px; height:38px; color:#17665f; font-size:14px; }
+.month-nav button:disabled { opacity:.45; }
+.month-nav button:last-child { padding-inline:12px; }
 .payment-sales-table { white-space: nowrap; }
 .area-sales {
   overflow: hidden;
