@@ -53,3 +53,31 @@ test('sales refresh serializes requests, coalesces filters and ignores stale res
   await vm.runInContext('fetchDashboard()', context)
   assert.equal(calls.length, 2, 'leaving the page must stop queued refreshes')
 })
+
+test('monthly comparison uses each person’s total, including free bookings and zero nominations', () => {
+  const source = readFileSync(new URL('../src/components/MonthlyBookings.vue', import.meta.url), 'utf8')
+    .split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
+  const nominations = [{ name: '本指名', count: 2 }, { name: '写真指名', count: 1 }]
+  const data = {
+    total_orders: 10, nomination_counts: nominations,
+    by_cast: [
+      { cast_id: 1, orders: 4, nominations },
+      { cast_id: 2, orders: 6, nominations: [] },
+      { cast_id: 3, orders: 0, nominations: [] },
+    ],
+  }
+  const context = vm.createContext({
+    defineProps: () => ({ data }),
+    defineModel: () => ({ value: 'orders' }),
+    ref: value => ({ value }),
+    computed: get => ({ get value() { return get() } }),
+  })
+  vm.runInContext(source, context)
+  const run = expr => vm.runInContext(expr, context)
+  assert.equal(run('people.value.length'), 2)
+  assert.equal(run("people.value[0].counts.get('フリー')"), 6)
+  assert.equal(run("sort.value = 'rate'; percent(people.value[0].rate)"), '75.0%')
+  assert.equal(run("people.value[0].counts.get('フリー')"), 1)
+  assert.equal(run("people.value[0].counts.get('本指名')"), 2)
+  assert.equal(run('percent(nominated.value / total.value)'), '30.0%')
+})

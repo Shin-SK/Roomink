@@ -2,157 +2,194 @@
 import { computed, ref } from 'vue'
 
 const props = defineProps({ data: { type: Object, required: true } })
-const sort = ref('count')
-const expanded = ref(false)
+const section = defineModel('section', { type: String, required: true })
+const sections = { people: '接客・指名', sales: '売上内訳', rooms: 'ルーム・エリア', payments: '決済方法' }
+const sort = defineModel('sort', { type: String, required: true })
+const breakdown = defineModel('breakdown', { type: Boolean, required: true })
+const opened = ref(null)
 const total = computed(() => props.data.total_orders)
-const count = rows => rows.reduce((n, row) => n + row.count, 0)
+const count = rows => rows.reduce((sum, row) => sum + row.count, 0)
 const nominated = computed(() => count(props.data.nomination_counts))
 const fmt = value => value.toLocaleString('ja-JP')
-const percent = fraction => fmt(Math.round(fraction * 1000) / 10) + '%'
+const percent = fraction => (fraction * 100).toFixed(1) + '%'
+const types = computed(() => [...props.data.nomination_counts.map(row => row.name), 'フリー'])
 const people = computed(() => props.data.by_cast.filter(c => c.orders > 0).map(c => {
   const n = count(c.nominations)
-  return { ...c, count: n, rate: n / c.orders }
-}).sort((a, b) => b[sort.value] - a[sort.value] || b.orders - a.orders || a.cast_id - b.cast_id))
-const peak = computed(() => Math.max(1, ...people.value.map(c => c.orders)))
-const shown = computed(() => expanded.value ? people.value : people.value.slice(0, 6))
+  const counts = new Map(c.nominations.map(row => [row.name, row.count]))
+  counts.set('フリー', c.orders - n)
+  return { ...c, count: n, rate: n / c.orders, counts }
+}).sort((a,b) => b[sort.value] - a[sort.value] || b.orders - a.orders || a.cast_id - b.cast_id))
+const groups = computed(() => [
+  { title:'コース別', rows:props.data.course_counts, base:total.value },
+  { title:'指名の内訳', rows:props.data.nomination_counts, base:nominated.value }
+])
 </script>
 
 <template>
   <section class="monthly" aria-label="月別分析">
-    <div v-if="!total" class="empty">この月の条件に合う会計確定済みの接客はありません。</div>
-    <template v-else>
-      <div class="overview">
-        <div class="primary-stat">
-          <span>指名率</span>
-          <strong>{{ percent(nominated / total) }}</strong>
-        </div>
-        <div><span>総接客</span><strong>{{ fmt(total) }}<small>件</small></strong></div>
-        <div><span>指名</span><strong>{{ fmt(nominated) }}<small>件</small></strong></div>
-        <div><span>フリー</span><strong>{{ fmt(total - nominated) }}<small>件</small></strong></div>
-      </div>
-      <div class="panels">
-        <section class="panel">
-          <div class="heading">
-            <h3><i class="ti ti-users"></i>セラピスト別</h3>
-            <select aria-label="セラピストの並び順" v-model="sort">
-              <option value="count">指名数順</option>
-              <option value="rate">指名率順</option>
-              <option value="orders">接客数順</option>
-            </select>
+    <div class="stats">
+      <div>売上合計<strong>¥{{ fmt(data.total_sales) }}</strong></div>
+      <div>総接客<strong>{{ fmt(total) }}<small>件</small></strong></div>
+      <div>指名<strong>{{ fmt(nominated) }}<small>件</small></strong></div>
+      <div>フリー<strong>{{ fmt(total - nominated) }}<small>件</small></strong></div>
+      <div>指名率<strong>{{ total ? percent(nominated / total) : '—' }}</strong></div>
+    </div>
+    <nav aria-label="月別の集計項目">
+      <button v-for="(label,key) in sections" :key="key" :aria-pressed="section === key" @click="section = key">{{ label }}</button>
+    </nav>
+    <template v-if="section === 'people'">
+      <p v-if="!total" class="empty">この月の条件に合う会計確定済みの接客はありません。</p>
+      <template v-else>
+        <header>
+          <h2>セラピスト別 <small>{{ people.length }}名</small></h2>
+          <div class="switch">
+            <button :aria-pressed="!breakdown" @click="breakdown = false">一覧</button>
+            <button :aria-pressed="breakdown" @click="breakdown = true">指名内訳</button>
           </div>
-          <div class="legend"><span>指名</span><span>フリー</span><span>接客数と指名率</span></div>
-          <details v-for="person in shown" :key="person.cast_id" class="person">
-            <summary>
-              <div class="line">
-                <b><i class="ti ti-chevron-right"></i>{{ person.cast_name }}</b>
-                <span>{{ fmt(person.orders) }}件</span>
-                <strong>{{ percent(person.rate) }}</strong>
-              </div>
-              <div class="track" aria-hidden="true">
-                <div class="bar" :style="{width: person.orders / peak * 100 + '%'}">
-                  <div :style="{width: person.rate * 100 + '%'}"></div>
-                </div>
-              </div>
-              <div class="counts">指名 {{ fmt(person.count) }}件　フリー {{ fmt(person.orders - person.count) }}件</div>
-            </summary>
-            <div class="tags">
-              <span v-for="part in person.nominations" :key="part.name">{{ part.name }} <b>{{ fmt(part.count) }}件</b></span>
-              <span v-if="!person.count">すべてフリー</span>
-            </div>
-          </details>
-          <button v-if="people.length > 6" class="more" @click="expanded = !expanded">
-            {{ expanded ? '上位6名に戻す' : '全' + people.length + '名を見る' }}
-          </button>
-        </section>
-        <div class="side">
-          <section class="panel courses">
-            <h3><i class="ti ti-clock"></i>コース別</h3>
-            <div v-for="course in data.course_counts" :key="course.name" class="course">
-              <div class="line">
-                <b>{{ course.name }}</b>
-                <strong>{{ fmt(course.count) }}件</strong>
-                <span>{{ percent(course.count / total) }}</span>
-              </div>
-              <div class="track" aria-hidden="true">
-                <div :style="{width: course.count / total * 100 + '%'}"></div>
-              </div>
-            </div>
-          </section>
-          <section class="panel types">
-            <h3><i class="ti ti-star"></i>指名の内訳</h3>
-            <div v-for="part in data.nomination_counts" :key="part.name" class="line">
-              <b>{{ part.name }}</b><strong>{{ fmt(part.count) }}件</strong>
-              <span>{{ percent(part.count / nominated) }}</span>
-            </div>
-            <p v-if="!nominated" class="mt-3 mb-0">指名はありません。</p>
+          <select aria-label="セラピストの並び順" v-model="sort">
+            <option value="orders">接客数順</option>
+            <option value="count">指名数順</option>
+            <option value="rate">指名率順</option>
+            <option value="sales">売上順</option>
+          </select>
+        </header>
+        <p v-if="breakdown" class="hint">割合は本人の総接客数（フリーを含む）を基準にしています。</p>
+        <div class="matrix" :class="{ split: breakdown }">
+          <table :aria-label="breakdown ? 'セラピスト別の指名内訳' : 'セラピスト別の接客実績'">
+            <thead>
+              <tr>
+                <th>名前</th><th>接客数</th>
+                <template v-if="breakdown">
+                  <th v-for="name in types" :key="name">{{ name }}</th>
+                </template>
+                <template v-else>
+                  <th>指名</th><th>フリー</th><th>指名率</th><th class="desktop">売上</th>
+                </template>
+              </tr>
+            </thead>
+            <tbody>
+              <template v-for="p in people" :key="p.cast_id">
+                <tr class="person">
+                  <th scope="row">
+                    <template v-if="breakdown">{{ p.cast_name }}</template>
+                    <button v-else :aria-expanded="opened === p.cast_id" @click="opened = opened === p.cast_id ? null : p.cast_id">{{ p.cast_name }}</button>
+                  </th>
+                  <td>{{ fmt(p.orders) }}<small v-if="breakdown">件</small></td>
+                  <template v-if="breakdown">
+                    <td v-for="name in types" :key="name" class="category">
+                      <span class="mobile">{{ name }}</span>
+                      <b>{{ fmt(p.counts.get(name) || 0) }}件</b>
+                      <small>{{ percent((p.counts.get(name) || 0) / p.orders) }}</small>
+                      <meter min="0" :max="p.orders" :value="p.counts.get(name) || 0" aria-hidden="true"></meter>
+                    </td>
+                  </template>
+                  <template v-else>
+                    <td>{{ fmt(p.count) }}</td><td>{{ fmt(p.orders - p.count) }}</td>
+                    <td><div class="share-line"><meter min="0" max="1" :value="p.rate" aria-hidden="true"></meter><b>{{ percent(p.rate) }}</b></div></td>
+                    <td class="desktop">¥{{ fmt(p.sales) }}</td>
+                  </template>
+                </tr>
+                <tr v-if="!breakdown && opened === p.cast_id">
+                  <td colspan="6" class="detail">
+                    <div>売上 ¥{{ fmt(p.sales) }}</div>
+                    <div v-for="name in types" :key="name">{{ name }}　{{ p.counts.get(name) || 0 }}件（{{ percent((p.counts.get(name) || 0) / p.orders) }}）</div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!breakdown" class="hint">名前を押すと売上と指名内訳を確認できます。指名率には指名料が0円の指名も含みます。</p>
+        <div class="groups">
+          <section v-for="group in groups" :key="group.title">
+            <h2>{{ group.title }} <small>全{{ fmt(group.base) }}件</small></h2>
+            <table v-if="group.base">
+              <thead><tr><th>区分</th><th>件数</th><th>構成比</th></tr></thead>
+              <tbody>
+                <tr v-for="row in group.rows" :key="row.name">
+                  <th scope="row">{{ row.name }}</th><td>{{ fmt(row.count) }}件</td>
+                  <td><div class="share-line"><meter min="0" :max="group.base" :value="row.count" aria-hidden="true"></meter>{{ percent(row.count / group.base) }}</div></td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="hint">指名はありません。</p>
           </section>
         </div>
-      </div>
-      <p class="note">指名率は指名件数を総接客数で割った割合です。指名料が0円でも指名区分があれば含みます。名前を押すと区分別の件数が開きます。</p>
+      </template>
     </template>
   </section>
 </template>
 
 <style scoped>
-.monthly { --mint:#0c9986; --blue:#98c9fa; --ink:#183445; color:var(--ink); margin:14px 0 26px; font-variant-numeric:tabular-nums; container-type:inline-size; }
-.overview { display:grid; grid-template-columns:1.25fr repeat(3,1fr); align-items:center; border-radius:18px; background:linear-gradient(115deg,#103b49,#164f55); color:white; padding:20px 0; }
-.overview div { padding-inline:clamp(14px,3cqw,36px); display:grid; gap:5px; }
-.overview div + div { border-left:1px solid #ffffff35; }
-.overview span { font-size:.82rem; color:#d4ebec; }
-.overview strong { font-size:clamp(21px,3.4cqw,33px); line-height:1.15; letter-spacing:-.03em; }
-.primary-stat strong { color:#84f5d3; }
-.overview small { margin-left:4px; font-size:.77rem; font-weight:500; }
-.panels,.side { display:grid; gap:16px; align-items:start; min-width:0; }
-.panels { grid-template-columns:minmax(0,1.32fr) minmax(0,1fr); margin-top:16px; }
-.panel,.empty { border:1px solid #dde8ec; padding:20px; border-radius:18px; background:#fff; min-width:0; }
-.heading,.line,.legend,h3 { display:flex; gap:10px; align-items:center; }
-.heading { justify-content:space-between; flex-wrap:wrap; }
-h3 { font-size:1rem; font-weight:700; margin:0; }
-h3 i { display:grid; place-items:center; width:34px; height:34px; border-radius:11px; font-size:20px; color:#087c70; background:#dbf7ef; }
-.courses h3 i { background:#eeeaff; color:#6950ce; }
-.types h3 i { background:#fff1d9; color:#a65b07; }
-select { font-size:.8rem; font-weight:600; color:var(--ink); background:#f6f9fa; border:1px solid #dfe9ef; border-radius:9px; padding:7px; }
-.legend,.counts,.note { font-size:.76rem; color:#516775; }
-.legend { margin-top:16px; flex-wrap:wrap; }
-.legend span:not(:last-child)::before { content:""; display:inline-block; width:10px; height:10px; background:var(--mint); border-radius:3px; margin-right:5px; }
-.legend span:nth-child(2)::before { background:var(--blue); }
-.legend span:last-child { margin-left:auto; }
-.person { padding:13px 0; }
-.person + .person { border-top:1px solid #eaf0f4; }
-.person:last-child { padding-bottom:0; }
-summary { display:block; cursor:pointer; }
-summary::-webkit-details-marker { display:none; }
-summary i { display:inline-block; margin-right:5px; color:#627784; }
-details[open] summary i { transform:rotate(90deg); }
-.line { font-size:.91rem; }
-.line b { margin-right:auto; overflow-wrap:anywhere; }
-.line span,.line strong { white-space:nowrap; }
-.line span { color:#546679; font-size:.8rem; }
-.person strong,.side .line span { min-width:4.1em; text-align:right; }
-.person strong { color:#077969; }
-.track { background:#f1f5f8; margin-top:8px; }
-.track,.track div { height:11px; border-radius:6px; overflow:hidden; }
-.bar { background:var(--blue); }
-.bar div { background:var(--mint); border-radius:0; }
-.counts { margin-top:5px; }
-.tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:9px; }
-.tags span { font-size:.78rem; border-radius:8px; background:#ecf9f5; padding:5px 9px; overflow-wrap:anywhere; }
-.more { width:100%; background:#eaf8f5; color:#046e60; padding:10px; border:0; border-radius:10px; font-weight:600; font-size:.86rem; }
-.course { margin-top:19px; }
-.course .track div { background:#8973ed; }
-.types .line { margin-top:14px; }
-.note { margin:12px 2px 0; line-height:1.7; }
-@container (max-width: 690px) {
-  .panels { grid-template-columns:minmax(0,1fr); }
-  .panel { padding:15px; }
-}
-@container (max-width: 460px) {
-  .overview { grid-template-columns:1fr 1fr; row-gap:18px; padding:16px 0; }
-  .overview div:nth-child(3) { border-left:0; }
-  .heading { gap:5px; }
-  h3 { font-size:.9rem; gap:6px; }
-  h3 i { width:28px; height:28px; font-size:17px; }
-  select { padding:6px 3px; }
-  .line { gap:6px; }
+.monthly { container-type:inline-size; color:#253b39; font-size:14px; font-variant-numeric:tabular-nums; margin-bottom:20px; }
+.stats { display:grid; grid-template-columns:1.4fr repeat(4,1fr); border:1px solid #dae5e2; border-radius:9px; padding:17px 0; margin:0 0 12px; }
+.stats div { padding:0 2cqw; color:#526963; }
+.stats div+div { border-left:1px solid #dfe8e6; }
+strong { display:block; font-size:clamp(18px,2.5cqw,26px); color:#203732; margin-top:4px; line-height:1.25; }
+.stats div:first-child strong,tbody button { color:#0d796a; }
+small,.hint { color:#536b65; font-size:13px; font-weight:400; }
+small { margin-left:4px; }
+.hint { margin:9px 0 0; }
+nav,header,.switch,.share-line { display:flex; align-items:center; }
+button { color:inherit; border:none; padding:0; background:transparent; font-weight:600; }
+nav { gap:24px; border-bottom:1px solid #d9e6e3; margin-bottom:14px; color:#526560; }
+nav button { padding:9px 4px; border-bottom:3px solid transparent; }
+nav [aria-pressed=true] { color:#08786a; border-color:#239786; }
+header { gap:12px; flex-wrap:wrap; }
+h2 { margin:0 auto 0 0; font-size:16px; font-weight:700; }
+.switch,select { padding:2px; border:1px solid #d6e3e0; border-radius:6px; font-size:13px; background:white; color:inherit; }
+.switch button { padding:5px 12px; border-radius:4px; }
+.switch [aria-pressed=true] { background:#def3ef; color:#086d60; }
+select { padding:7px; }
+.matrix { overflow:auto; }
+table { width:100%; border-collapse:collapse; margin-top:11px; }
+th,td { text-align:right; padding:11px 15px; border-bottom:1px solid #e5eceb; font-size:15px; white-space:nowrap; }
+th { font-weight:600; white-space:normal; overflow-wrap:anywhere; }
+th:first-child,.detail { text-align:left; }
+thead th { background:#f4f8f7; color:#526661; font-size:13px; padding-block:9px; }
+tbody button { text-align:left; width:100%; }
+tbody button:hover { text-decoshare-linen:underline; }
+.detail { background:#f6faf9; font-size:14px; line-height:1.9; white-space:normal; overflow-wrap:anywhere; }
+.split th { min-width:108px; }
+.split th:first-child { position:sticky; left:0; }
+.split tbody th { background:white; }
+.category { min-width:140px; }
+.category small { display:inline-block; min-width:4.5em; }
+.share-line { max-width:180px; margin-left:auto; gap:10px; justify-content:space-between; }
+meter { display:block; width:100%; height:13px; min-width:0; }
+.share-line meter { width:9cqw; }
+meter::-webkit-meter-bar { background:#eaf1ef; border:0; }
+meter::-webkit-meter-optimum-value { background:#2e9f90; border-radius:4px; }
+meter::-moz-meter-bar { background:#2e9f90; }
+.groups { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:26px; }
+.mobile { display:none; }
+@container (max-width:760px) {
+  .groups { grid-template-columns:100%; }
+  .stats { grid-template-columns:repeat(4,1fr); padding:12px 0; row-gap:12px; }
+  .stats div { font-size:12px; text-align:center; padding:0; }
+  .stats div:first-child { grid-column:1/-1; margin:0 14px; border-bottom:1px solid #e4ecea; padding-bottom:10px; display:flex; align-items:center; justify-content:space-between; font-size:14px; }
+  .stats div:nth-child(2) { border:0; }
+  strong small { font-size:11px; margin-left:1px; }
+  .stats div:first-child strong { font-size:23px; margin:0; }
+  nav { justify-content:space-between; gap:0; margin-bottom:15px; font-size:clamp(11px,3.6cqw,14px); }
+  nav button { padding:9px 1px; }
+  header { gap:6px; }
+  h2 { font-size:15px; }
+  .switch button,select { padding:6px 5px; font-size:12px; }
+  td,th { padding:10px 4px; font-size:14px; }
+  thead th { font-size:12px; white-space:nowrap; }
+  .desktop,.split thead { display:none; }
+  .share-line { max-width:66px; flex-direction:column-reverse; gap:0; align-items:end; }
+  .share-line meter { width:100%; height:8px; }
+  .mobile { display:block; color:#526661; font-size:12px; }
+  .split table,.split tbody { display:block; }
+  .split .person { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr)); border-bottom:1px solid #dce8e5; padding-bottom:8px; }
+  .split th,.split td { min-width:0; border:none; padding:7px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+  .split .person th { grid-column:1/-2; background:#f4f8f7; position:static; }
+  .split td:nth-child(2) { background:#f4f8f7; text-align:right; }
+  .category small { text-align:right; float:right; }
+  .hint { font-size:12px; }
+  .matrix:not(.split) th:first-child { width:26%; }
+  .matrix:not(.split) td { font-size:clamp(12px,3.8cqw,14px); }
 }
 </style>

@@ -29,6 +29,11 @@ const currentBusinessDate = ref(today)
 const range = ref('today')
 const selectedDate = ref(today)
 const selectedMonth = ref('')
+const filtersOpen = ref(false)
+const monthlySection = ref('people')
+const showBreakdown = ref(false)
+const monthlySort = ref('orders')
+const monthly = computed(() => range.value === 'month' && !!data.value?.course_counts)
 const currentMonth = computed(() => currentBusinessDate.value.slice(0, 7))
 const activeMonth = computed(() => selectedMonth.value || currentMonth.value)
 
@@ -123,6 +128,7 @@ async function fetchDashboard() {
   }
   const requestId = ++dashboardRequestId
   detailRequestId += 1
+  detailLoading.value = false
   const params = buildParams()
   if (!params) {
     loading.value = false
@@ -199,6 +205,7 @@ watch([range, selectedDate, selectedMonth, dateFrom, dateTo, filterCast, filterR
   clearTimeout(dashboardRefreshTimer)
   dashboardRequestId += 1
   detailRequestId += 1
+  detailLoading.value = false
   if (isManager.value) {
     loading.value = true
     dashboardRefreshTimer = setTimeout(fetchDashboard, 350)
@@ -245,40 +252,24 @@ onMounted(async () => {
           </div>
         </div>
         <div class="card-body">
-          <!-- 期間切替 -->
-          <div class="d-flex flex-wrap gap-2 mb-2 sales-range-buttons">
-            <button
-              class="btn btn-sm btn-outline-dark"
-              @click="shiftDay(-1)"
-            ><i class="ti ti-chevron-left"></i> 前日</button>
-            <button
-              class="btn btn-sm"
-              :class="isToday ? 'btn-dark' : 'btn-outline-dark'"
-              @click="goToday"
-            >今日</button>
-            <button
-              class="btn btn-sm btn-outline-dark"
-              :disabled="isToday"
-              @click="shiftDay(1)"
-            >翌日 <i class="ti ti-chevron-right"></i></button>
-            <button
-              v-for="r in [{key:'week',label:'今週'},{key:'month',label:'月別分析'},{key:'custom',label:'期間指定'}]"
-              :key="r.key"
-              class="btn btn-sm"
-              :class="range === r.key ? 'btn-dark' : 'btn-outline-dark'"
-              @click="range = r.key"
-            >{{ r.label }}</button>
-          </div>
-          <div v-if="range === 'month'" class="month-nav mb-3">
-            <button aria-label="前月" @click="shiftMonth(-1)"><i class="ti ti-chevron-left"></i></button>
-            <strong>{{ activeMonth.slice(0, 4) }}年{{ Number(activeMonth.slice(5)) }}月</strong>
-            <button aria-label="翌月" :disabled="activeMonth >= currentMonth" @click="shiftMonth(1)"><i class="ti ti-chevron-right"></i></button>
-            <button :disabled="activeMonth === currentMonth" @click="selectedMonth = ''">今月</button>
-          </div>
-          <div v-if="range === 'day' || range === 'today'" class="selected-sales-date mb-3">
-            <i class="ti ti-calendar-event"></i>
-            <strong>{{ selectedDateLabel }}</strong>
-            <span v-if="!isToday">の売上</span>
+          <div class="period">
+            <div class="period-tabs">
+              <button v-for="item in [{key:'today',label:'日別'},{key:'week',label:'今週'},{key:'month',label:'月別'},{key:'custom',label:'期間指定'}]"
+                :key="item.key" :aria-pressed="range === item.key || (item.key === 'today' && range === 'day')"
+                @click="item.key === 'today' ? goToday() : (range = item.key)">{{ item.label }}</button>
+            </div>
+            <div v-if="range === 'month'" class="month-nav">
+              <button aria-label="前月" @click="shiftMonth(-1)"><i class="ti ti-chevron-left"></i></button>
+              <strong>{{ activeMonth.slice(0, 4) }}年{{ Number(activeMonth.slice(5)) }}月</strong>
+              <button aria-label="翌月" :disabled="activeMonth >= currentMonth" @click="shiftMonth(1)"><i class="ti ti-chevron-right"></i></button>
+              <button v-if="activeMonth !== currentMonth" @click="selectedMonth = ''">今月</button>
+            </div>
+            <div v-if="range === 'day' || range === 'today'" class="month-nav">
+              <button aria-label="前日" @click="shiftDay(-1)"><i class="ti ti-chevron-left"></i></button>
+              <strong>{{ selectedDateLabel }}</strong>
+              <button aria-label="翌日" :disabled="isToday" @click="shiftDay(1)"><i class="ti ti-chevron-right"></i></button>
+              <button v-if="!isToday" @click="goToday">今日</button>
+            </div>
           </div>
           <div v-if="range === 'custom'" class="d-flex gap-2 mb-3">
             <input type="date" class="form-control form-control-sm" v-model="dateFrom">
@@ -287,27 +278,33 @@ onMounted(async () => {
           </div>
 
           <!-- 絞り込み -->
-          <div class="row g-2 mb-3">
-            <div class="col-4 col-md-3">
-              <select v-model="filterCast" class="form-select form-select-sm">
-                <option value="">全キャスト</option>
-                <option v-for="c in casts" :key="c.id" :value="c.id">{{ c.name }}</option>
-              </select>
-            </div>
-            <div class="col-4 col-md-3">
-              <select v-model="filterRoom" class="form-select form-select-sm">
-                <option value="">全ルーム</option>
-                <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
-              </select>
-            </div>
-            <div class="col-4 col-md-3">
-              <select v-model="filterPaymentMethod" class="form-select form-select-sm">
-                <option value="">全決済方法</option>
-                <option value="CARD">カード</option>
-                <option value="CASH">現金</option>
-                <option value="PAYPAY">PayPay</option>
-                <option value="UNSET">未設定</option>
-              </select>
+          <div class="conditions">
+            <span v-if="data && !loading">{{ data.date_from }} 〜 {{ data.date_to }}（会計確定分のみ）</span>
+            <button class="filter-toggle" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+              {{ filterCast || filterRoom || filterPaymentMethod ? '絞り込み中' : '絞り込み' }}
+            </button>
+            <div class="criteria" :class="{ visible: filtersOpen }">
+              <div>
+                <select aria-label="キャスト" v-model="filterCast" class="form-select form-select-sm">
+                  <option value="">全キャスト</option>
+                  <option v-for="c in casts" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
+              </div>
+              <div>
+                <select aria-label="ルーム" v-model="filterRoom" class="form-select form-select-sm">
+                  <option value="">全ルーム</option>
+                  <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
+                </select>
+              </div>
+              <div>
+                <select aria-label="決済方法" v-model="filterPaymentMethod" class="form-select form-select-sm">
+                  <option value="">全決済方法</option>
+                  <option value="CARD">カード</option>
+                  <option value="CASH">現金</option>
+                  <option value="PAYPAY">PayPay</option>
+                  <option value="UNSET">未設定</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -321,10 +318,9 @@ onMounted(async () => {
           </div>
 
           <template v-else-if="data">
-            <div class="text-muted small mb-2">
-              {{ data.date_from }} 〜 {{ data.date_to }}（会計確定分のみ）
-            </div>
-            <MonthlyBookings v-if="range === 'month' && data.course_counts" :data="data" />
+            <MonthlyBookings v-if="monthly" :data="data" v-model:section="monthlySection"
+              v-model:breakdown="showBreakdown" v-model:sort="monthlySort" />
+            <template v-if="!monthly || monthlySection === 'sales'">
 
             <!-- サマリーカード -->
             <div class="row g-2 mb-4">
@@ -567,6 +563,8 @@ onMounted(async () => {
               </p>
             </section>
 
+            </template>
+            <template v-if="!monthly || monthlySection === 'rooms'">
             <!-- 部屋別売上 -->
             <div class="fw-bold small mb-1"><i class="ti ti-door"></i> 部屋別売上</div>
             <div v-if="data.by_room && data.by_room.length" class="table-responsive mb-4">
@@ -666,6 +664,8 @@ onMounted(async () => {
             </details>
             </section>
 
+            </template>
+            <template v-if="!monthly || monthlySection === 'payments'">
             <!-- 決済方法別売上 -->
             <div class="fw-bold small mb-1"><i class="ti ti-credit-card"></i> 決済方法別売上</div>
             <p class="small text-muted mb-2">現金払いのOPは現金へ分けて集計します。カードと現金を併用した予約は両方の件数に含まれます。</p>
@@ -698,11 +698,12 @@ onMounted(async () => {
               </table>
             </div>
             <div v-else class="text-muted small">期間内の決済方法別売上はありません</div>
+            </template>
           </template>
         </div>
       </div>
 
-      <div class="text-muted small">
+      <div v-if="!monthly || monthlySection === 'sales'" class="text-muted small">
         ※ 給与見込みはコース・延長料金にコースのバック率、オプションにオプションのバック率を適用し、指名料の全額バックが有効な店舗では指名料も含みます。決済手数料、調整金、雑費、ポイント、現金預かり分は含みません。確定給与ではありません。
       </div>
     </template>
@@ -710,6 +711,25 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.period,.conditions,.criteria,.period-tabs { display:flex; align-items:center; gap:8px; }
+.period,.conditions { justify-content:space-between; margin:0 0 14px; flex-wrap:wrap; }
+.period-tabs { border:1px solid #d6e3e0; border-radius:7px; padding:3px; gap:2px; }
+.period-tabs button,.filter-toggle { background:white; color:#36544e; border:none; border-radius:5px; padding:6px 16px; font-size:14px; }
+.period-tabs [aria-pressed=true] { color:#086d60; background:#def3ef; font-weight:700; }
+.conditions { color:#546965; font-size:13px; }
+.criteria { margin-left:auto; }
+.criteria > div { min-width:0; width:145px; }
+.filter-toggle { display:none; border:1px solid #cee0da; }
+@media(max-width:767px) {
+  .period-tabs { width:100%; }
+  .period-tabs button { flex:1; padding:7px 1px; }
+  .filter-toggle { display:block; margin-left:auto; font-size:12px; padding:6px; }
+  .criteria { display:none; width:100%; flex-wrap:wrap; }
+  .criteria.visible { display:flex; }
+  .criteria > div { flex:1 1 125px; }
+  .conditions { font-size:12px; }
+  .period,.conditions { margin-bottom:10px; }
+}
 .month-nav { display:flex; align-items:center; gap:8px; color:#163d43; }
 .month-nav strong { min-width:7.4em; text-align:center; }
 .month-nav button { border:1px solid #d7e5e4; background:white; border-radius:10px; min-width:38px; height:38px; color:#17665f; font-size:14px; }
@@ -1007,15 +1027,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 767px) {
-  .sales-range-buttons {
-    display: grid !important;
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .sales-range-buttons .btn {
-    min-width: 0;
-  }
-
   .cast-detail__header {
     padding: 17px 15px 14px;
   }
