@@ -85,7 +85,7 @@ const groups = computed(() => [
             <thead>
               <tr>
                 <th>名前</th><th>接客数</th>
-                <th v-if="breakdown" class="composition">接客の内訳</th>
+                <th v-if="breakdown" class="composition">接客の内訳（件）</th>
                 <template v-else>
                   <th>指名</th><th>フリー</th><th>指名率</th><th class="desktop">売上</th>
                 </template>
