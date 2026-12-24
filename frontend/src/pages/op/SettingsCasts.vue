@@ -473,7 +473,7 @@ async function restoreExpense(h) {
           <i class="ti ti-plus text-white"></i> キャスト追加
         </button>
       </div>
-      <div class="card-body">
+      <div class="card-body table-responsive">
         <div v-if="loading" class="text-center py-3">
           <div class="spinner-border text-primary"></div>
         </div>
@@ -504,7 +504,7 @@ async function restoreExpense(h) {
               <th class="text-end">コース</th>
               <th class="text-end">OP</th>
               <th class="text-center">LINE</th>
-              <th></th>
+              <th class="text-center">編集</th>
             </tr>
           </thead>
           <tbody>
@@ -555,7 +555,7 @@ async function restoreExpense(h) {
                 <span v-else class="badge bg-secondary">未連携</span>
               </td>
               <td class="text-end">
-                <button class="btn btn-link p-0" @click="openEdit(c)">
+                <button class="btn btn-link p-0 w-100" :aria-label="c.name + 'を編集'" @click="openEdit(c)">
                   <i class="ti ti-edit" style="font-size: 1.25rem;"></i>
                 </button>
               </td>
@@ -918,6 +918,18 @@ async function restoreExpense(h) {
 .cast-table {
   table-layout: fixed;
   width: 100%;
+  min-width: 780px;
+}
+.cast-table tr > :last-child {
+  position: sticky;
+  right: 0;
+  background-color: var(--bs-body-bg, white);
+  border-left: 1px solid var(--bs-border-color, #dee2e6);
+  white-space: nowrap;
+  padding-inline: 4px;
+}
+.cast-table tr > td:last-child button {
+  min-height: 40px;
 }
 .cast-table th,
 .cast-table td {

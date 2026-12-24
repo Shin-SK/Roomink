@@ -128,8 +128,8 @@ onMounted(load)
           <div class="status-icon status-icon--active mb-3">
             <i class="ti ti-check"></i>
           </div>
-          <div class="badge text-bg-success mb-3">利用中</div>
-          <h5 class="mb-2">LINE連携は開始済みです</h5>
+          <div class="badge text-bg-success mb-3">店舗のLINE接続</div>
+          <h5 class="mb-2">店舗の公式LINEは接続済みです</h5>
           <p class="text-muted mb-0">
             <template v-if="startedAtLabel">{{ startedAtLabel }}から利用しています。</template>
             <template v-else>通知は現在の設定に従います。</template>
