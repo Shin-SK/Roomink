@@ -12,7 +12,31 @@ const count = rows => rows.reduce((sum, row) => sum + row.count, 0)
 const nominated = computed(() => count(props.data.nomination_counts))
 const fmt = value => value.toLocaleString('ja-JP')
 const percent = fraction => (fraction * 100).toFixed(1) + '%'
-const types = computed(() => [...props.data.nomination_counts.map(row => row.name), 'フリー'])
+const standard = new Map([
+  ['本指名', '#137d72'], ['写真指名', '#426fbd'], ['Web指名', '#efb64e'], ['Web指名料', '#efb64e'],
+])
+const palette = ['#9664b8', '#bd526b', '#479fae', '#9f743c', '#84973b']
+const types = computed(() => {
+  const names = props.data.nomination_counts.map(row => row.name)
+  const rank = name => [...standard.keys()].indexOf(name)
+  names.sort((a, b) => Number(standard.has(b)) - Number(standard.has(a))
+    || rank(a) - rank(b) || a.localeCompare(b, 'ja'))
+  const used = new Set()
+  let next = 0
+  const items = names.map(name => {
+    let color = standard.get(name)
+    if (!color || used.has(color)) {
+      color = palette[next] ?? `hsl(${(next * 137.5) % 360} 46% 49%)`
+      next++
+    }
+    used.add(color)
+    return { name, color }
+  })
+  return [...items, { name: 'フリー', color: '#d9e1e6' }]
+})
+function toggle(id) {
+  opened.value = opened.value === id ? null : id
+}
 const people = computed(() => props.data.by_cast.filter(c => c.orders > 0).map(c => {
   const n = count(c.nominations)
   const counts = new Map(c.nominations.map(row => [row.name, row.count]))
@@ -53,15 +77,15 @@ const groups = computed(() => [
             <option value="sales">売上順</option>
           </select>
         </header>
-        <p v-if="breakdown" class="hint">割合は本人の総接客数（フリーを含む）を基準にしています。</p>
+        <div v-if="breakdown" class="legend">
+          <span v-for="{ name, color } in types" :key="name"><i :style="{ background: color }"></i>{{ name }}</span>
+        </div>
         <div class="matrix" :class="{ split: breakdown }">
           <table :aria-label="breakdown ? 'セラピスト別の指名内訳' : 'セラピスト別の接客実績'">
             <thead>
               <tr>
                 <th>名前</th><th>接客数</th>
-                <template v-if="breakdown">
-                  <th v-for="name in types" :key="name">{{ name }}</th>
-                </template>
+                <th v-if="breakdown" class="composition">接客の内訳</th>
                 <template v-else>
                   <th>指名</th><th>フリー</th><th>指名率</th><th class="desktop">売上</th>
                 </template>
@@ -71,35 +95,40 @@ const groups = computed(() => [
               <template v-for="p in people" :key="p.cast_id">
                 <tr class="person">
                   <th scope="row">
-                    <template v-if="breakdown">{{ p.cast_name }}</template>
-                    <button v-else :aria-expanded="opened === p.cast_id" @click="opened = opened === p.cast_id ? null : p.cast_id">{{ p.cast_name }}</button>
+                    <button :aria-expanded="opened === p.cast_id" @click="toggle(p.cast_id)">{{ p.cast_name }}</button>
                   </th>
                   <td>{{ fmt(p.orders) }}<small v-if="breakdown">件</small></td>
-                  <template v-if="breakdown">
-                    <td v-for="name in types" :key="name" class="category">
-                      <span class="mobile">{{ name }}</span>
-                      <b>{{ fmt(p.counts.get(name) || 0) }}件</b>
-                      <small>{{ percent((p.counts.get(name) || 0) / p.orders) }}</small>
-                      <meter min="0" :max="p.orders" :value="p.counts.get(name) || 0" aria-hidden="true"></meter>
-                    </td>
-                  </template>
+                  <td v-if="breakdown">
+                    <button class="chart" :aria-label="p.cast_name + 'の指名内訳'" :aria-expanded="opened === p.cast_id" @click="toggle(p.cast_id)">
+                      <span class="stack" aria-hidden="true">
+                        <template v-for="{ name, color } in types" :key="name">
+                          <span v-if="p.counts.get(name)" :style="{ flex: p.counts.get(name), background: color }"
+                            :title="name + ' ' + fmt(p.counts.get(name)) + '件（' + percent(p.counts.get(name) / p.orders) + '）'">
+                            <b :class="{ short: p.counts.get(name) < 100, dark: color === '#efb64e' || name === 'フリー' }">{{ fmt(p.counts.get(name)) }}</b>
+                          </span>
+                        </template>
+                      </span>
+                      <i class="ti ti-chevron-down" aria-hidden="true"></i>
+                    </button>
+                  </td>
                   <template v-else>
                     <td>{{ fmt(p.count) }}</td><td>{{ fmt(p.orders - p.count) }}</td>
                     <td><div class="share-line"><meter min="0" max="1" :value="p.rate" aria-hidden="true"></meter><b>{{ percent(p.rate) }}</b></div></td>
                     <td class="desktop">¥{{ fmt(p.sales) }}</td>
                   </template>
                 </tr>
-                <tr v-if="!breakdown && opened === p.cast_id">
-                  <td colspan="6" class="detail">
+                <tr v-if="opened === p.cast_id">
+                  <td :colspan="breakdown ? 3 : 6" class="detail">
                     <div>売上 ¥{{ fmt(p.sales) }}</div>
-                    <div v-for="name in types" :key="name">{{ name }}　{{ p.counts.get(name) || 0 }}件（{{ percent((p.counts.get(name) || 0) / p.orders) }}）</div>
+                    <div v-for="{ name, color } in types" :key="name"><i class="swatch" :style="{ background: color }"></i>{{ name }}　{{ p.counts.get(name) || 0 }}件（{{ percent((p.counts.get(name) || 0) / p.orders) }}）</div>
                   </td>
                 </tr>
               </template>
             </tbody>
           </table>
         </div>
-        <p v-if="!breakdown" class="hint">名前を押すと売上と指名内訳を確認できます。指名率には指名料が0円の指名も含みます。</p>
+        <p v-if="breakdown" class="hint">1本がその人の総接客数です。棒を押すと区分ごとの件数と割合を確認できます。</p>
+        <p v-else class="hint">名前を押すと売上と指名内訳を確認できます。指名率には指名料が0円の指名も含みます。</p>
         <div class="groups">
           <section v-for="group in groups" :key="group.title">
             <h2>{{ group.title }} <small>全{{ fmt(group.base) }}件</small></h2>
@@ -121,7 +150,7 @@ const groups = computed(() => [
 </template>
 
 <style scoped>
-.monthly { container-type:inline-size; color:#253b39; font-size:14px; font-variant-numeric:tabular-nums; margin-bottom:20px; }
+.monthly { container:monthly / inline-size; color:#253b39; font-size:14px; font-variant-numeric:tabular-nums; margin-bottom:20px; }
 .stats { display:grid; grid-template-columns:1.4fr repeat(4,1fr); border:1px solid #dae5e2; border-radius:9px; padding:17px 0; margin:0 0 12px; }
 .stats div { padding:0 2cqw; color:#526963; }
 .stats div+div { border-left:1px solid #dfe8e6; }
@@ -148,13 +177,26 @@ th { font-weight:600; white-space:normal; overflow-wrap:anywhere; }
 th:first-child,.detail { text-align:left; }
 thead th { background:#f4f8f7; color:#526661; font-size:13px; padding-block:9px; }
 tbody button { text-align:left; width:100%; }
-tbody button:hover { text-decoshare-linen:underline; }
+tbody button:hover { text-decoration:underline; }
 .detail { background:#f6faf9; font-size:14px; line-height:1.9; white-space:normal; overflow-wrap:anywhere; }
-.split th { min-width:108px; }
-.split th:first-child { position:sticky; left:0; }
-.split tbody th { background:white; }
-.category { min-width:140px; }
-.category small { display:inline-block; min-width:4.5em; }
+.legend { display:flex; gap:6px 18px; flex-wrap:wrap; margin:16px 0 4px; font-size:13px; }
+.legend span { overflow-wrap:anywhere; }
+.legend i,.swatch { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; }
+.split table { table-layout:fixed; }
+.split th:first-child { width:20%; }
+.split th:nth-child(2) { width:12%; }
+.split .composition { text-align:left; }
+.chart,.stack { display:flex; align-items:center; }
+.chart { gap:10px; min-height:34px; color:#516860; }
+.chart[aria-expanded=true] i { transform:rotate(180deg); }
+.chart:hover { text-decoration:none; }
+.stack { flex:1; overflow:hidden; border-radius:5px; }
+.stack > span { min-width:0; text-align:center; height:23px; line-height:23px; color:white; font-size:13px; container-type:inline-size; }
+.stack > span + span { box-shadow:inset 1px 0 #fff; }
+.stack b { display:block; white-space:nowrap; }
+.stack .dark { color:#263c42; }
+@container (max-width:48px) { .stack b:not(.short) { display:none; } }
+@container (max-width:24px) { .stack b { display:none; } }
 .share-line { max-width:180px; margin-left:auto; gap:10px; justify-content:space-between; }
 meter { display:block; width:100%; height:13px; min-width:0; }
 .share-line meter { width:9cqw; }
@@ -162,8 +204,8 @@ meter::-webkit-meter-bar { background:#eaf1ef; border:0; }
 meter::-webkit-meter-optimum-value { background:#2e9f90; border-radius:4px; }
 meter::-moz-meter-bar { background:#2e9f90; }
 .groups { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:26px; }
-.mobile { display:none; }
-@container (max-width:760px) {
+
+@container monthly (max-width:760px) {
   .groups { grid-template-columns:100%; }
   .stats { grid-template-columns:repeat(4,1fr); padding:12px 0; row-gap:12px; }
   .stats div { font-size:12px; text-align:center; padding:0; }
@@ -178,16 +220,16 @@ meter::-moz-meter-bar { background:#2e9f90; }
   .switch button,select { padding:6px 5px; font-size:12px; }
   td,th { padding:10px 4px; font-size:14px; }
   thead th { font-size:12px; white-space:nowrap; }
-  .desktop,.split thead { display:none; }
+  .desktop { display:none; }
   .share-line { max-width:66px; flex-direction:column-reverse; gap:0; align-items:end; }
   .share-line meter { width:100%; height:8px; }
-  .mobile { display:block; color:#526661; font-size:12px; }
-  .split table,.split tbody { display:block; }
-  .split .person { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr)); border-bottom:1px solid #dce8e5; padding-bottom:8px; }
-  .split th,.split td { min-width:0; border:none; padding:7px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
-  .split .person th { grid-column:1/-2; background:#f4f8f7; position:static; }
-  .split td:nth-child(2) { background:#f4f8f7; text-align:right; }
-  .category small { text-align:right; float:right; }
+  .split th:first-child { width:22%; }
+  .split th:nth-child(2) { width:58px; }
+  .split td { padding-block:6px; }
+  .chart { gap:5px; }
+  .stack > span { height:16px; }
+  .stack b { display:none; }
+  .legend { font-size:12px; gap:6px 12px; }
   .hint { font-size:12px; }
   .matrix:not(.split) th:first-child { width:26%; }
   .matrix:not(.split) td { font-size:clamp(12px,3.8cqw,14px); }

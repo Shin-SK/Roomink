@@ -80,4 +80,11 @@ test('monthly comparison uses each person’s total, including free bookings and
   assert.equal(run("people.value[0].counts.get('フリー')"), 1)
   assert.equal(run("people.value[0].counts.get('本指名')"), 2)
   assert.equal(run('percent(nominated.value / total.value)'), '30.0%')
+  data.nomination_counts = [{ name: '独自指名', count: 1 }, ...nominations.reverse()]
+  assert.equal(run("types.value.map(t => t.name).join(',')"), '本指名,写真指名,独自指名,フリー')
+  assert.equal(run('new Set(types.value.map(t => t.color)).size'), 4)
+  assert.equal(run('toggle(1); opened.value'), 1)
+  assert.equal(run('toggle(1); opened.value'), null)
+  data.nomination_counts = []
+  assert.equal(run("types.value.map(t => t.name).join(',')"), 'フリー')
 })
