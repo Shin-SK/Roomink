@@ -3,7 +3,8 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import F
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -12,7 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Cast, CastUnavailableTime, EvaluationEntry, Order, ShiftAssignment
+from .models import Cast, CastUnavailableTime, EvaluationClose, EvaluationEntry, Order, ShiftAssignment, Store
 from .permissions import IsManagerOrStaff
 from .services.business_datetime import business_date_for_datetime, business_day_range
 from .services.sales import nomination_label
@@ -37,17 +38,39 @@ def current_day(store):
     return business_date_for_datetime(timezone.now(), store.timezone, store.business_day_boundary_hour)
 
 
-def report(store, month, owner=None):
-    today = current_day(store)
+def month_start(month, today):
     try:
         first = date.fromisoformat(f"{month}-01") if month else today.replace(day=1)
         if not 2000 <= first.year <= 2099 or first.strftime("%Y-%m") != (month or today.strftime("%Y-%m")):
             raise ValueError
     except ValueError:
         raise ValidationError({"detail": "年月を確認してください"})
+    return first
+
+
+def active_close(store, day):
+    return EvaluationClose.objects.filter(store=store, month=day.replace(day=1), reopened_at=None)
+
+
+def require_open(store, day):
+    if active_close(store, day).exists():
+        raise ValidationError({"detail": "締め済みです。管理者が締めを解除してから修正してください。"})
+
+
+def report(store, month, owner=None):
+    today = current_day(store)
+    first = month_start(month, today)
     last = first.replace(day=monthrange(first.year, first.month)[1])
     through = min(today, last)
     ended = today > last
+    header = dict(month=first.strftime("%Y-%m"), today=today.isoformat(), ended=ended)
+    closed = active_close(store, first).first()
+    if closed:
+        saved = closed.rows
+        if owner:
+            saved = [row for row in saved if row["id"] == owner.pk]
+        return dict(**header, rows=saved, reasons={}, closed=True,
+                    close_id=None if owner else closed.pk, closed_at=closed.closed_at)
     casts = Cast.objects.filter(store=store, is_booking_queue=False)
     if owner:
         casts = casts.filter(pk=owner.pk)
@@ -114,7 +137,7 @@ def report(store, month, owner=None):
                    added=sum(max(e["points"], 0) for e in history),
                    deducted=sum(min(e["points"], 0) for e in history))
         row["total"] = row["added"] + row["deducted"]
-    return dict(month=first.strftime("%Y-%m"), today=today.isoformat(), ended=ended,
+    return dict(**header, closed=False,
                 rows=list(rows.values()), reasons={} if owner else MANUAL)
 
 
@@ -129,15 +152,52 @@ class EvaluationView(APIView):
     permission_classes = [IsAuthenticated, IsManagerOrStaff]
 
     def get(self, request):
-        return Response(report(get_user_store(request), request.query_params.get("month")))
+        data = report(get_user_store(request), request.query_params.get("month"))
+        data["can_close"] = get_request_profile(request).role == "manager"
+        return Response(data)
 
-    @transaction.atomic
     def post(self, request):
         store = get_user_store(request)
+        with transaction.atomic():
+            if connection.vendor == "sqlite":
+                # SQLite ignores SELECT FOR UPDATE. Acquire its writer lock before reading.
+                Store.objects.filter(pk=store.pk).update(name=F("name"))
+            else:
+                store = Store.objects.select_for_update().get(pk=store.pk)
+            return self._save(request, store)
+
+    def _save(self, request, store):
+        if "action" in request.data:
+            if get_request_profile(request).role != "manager":
+                raise PermissionDenied()
+            month = request.data.get("month")
+            today = current_day(store)
+            first = month_start(month, today)
+            if first >= today.replace(day=1):
+                raise ValidationError({"detail": "締められるのは前月以前のみです。"})
+            if request.data["action"] == "close":
+                require_open(store, first)
+                rows = report(store, month)["rows"]
+                for row in rows:
+                    for item in row["history"]:
+                        item.pop("entry", None)
+                saved = EvaluationClose.objects.create(store=store, month=first, rows=rows,
+                                                       closed_by=request.user)
+                return Response({"close_id": saved.pk})
+            if request.data["action"] == "reopen":
+                saved = active_close(store, first).first()
+                if not saved or request.data.get("close_id") != saved.pk:
+                    raise ValidationError({"detail": "締め状態が変わりました。再読み込みしてください。"})
+                saved.reopened_at = timezone.now()
+                saved.reopened_by = request.user
+                saved.save(update_fields=["reopened_at", "reopened_by"])
+                return Response({"closed": False})
+            raise ValidationError({"detail": "操作を確認してください。"})
         if "void" in request.data:
             pk = serializers.IntegerField(min_value=1, max_value=2**63-1).run_validation(request.data["void"])
             entry = get_object_or_404(EvaluationEntry.objects.select_for_update(), pk=pk,
                                       store=store, cast__store=store, voided_at=None)
+            require_open(store, entry.date)
             entry.voided_at = timezone.now()
             entry.voided_by = request.user
             entry.save(update_fields=["voided_at", "voided_by"])
@@ -145,6 +205,7 @@ class EvaluationView(APIView):
         form = Adjustment(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
+        require_open(store, data["date"])
         cast = get_object_or_404(Cast.objects.select_for_update(), pk=data["cast"],
                                  store=store, is_booking_queue=False)
         if data["date"] > current_day(store) or data["date"].year < 2000:

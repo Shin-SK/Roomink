@@ -56,6 +56,15 @@ function select(id) {
 function start() {
   form.value = { cast: row.value.id, date: maxDay.value, reason: '急募出勤', quantity: 1 }
 }
+function toggleClose() {
+  const { month, closed, close_id } = data.value
+  const message = closed
+    ? '締めを解除し、最新の注文と勤怠で再集計しますか？'
+    : '全員の評価ポイントを確定しますか？ 後から解除できます。注文・勤怠・精算はそのまま変更できます。'
+  if (window.confirm(month + '　' + message)) {
+    load(month, { action: closed ? 'reopen' : 'close', month, close_id })
+  }
+}
 function cancel(item) {
   if (window.confirm(row.value.name + '　' + item.date + ' の「' + item.reason + '」を取り消しますか？')) {
     load(data.value.month, { void: item.entry })
@@ -79,6 +88,15 @@ onMounted(() => load())
     </div>
     <p v-if="busy" class="small text-muted my-2">更新中…</p>
     <template v-if="data">
+      <div v-if="data.ended" class="line my-2 small">
+        <span :class="data.closed ? 'text-success' : 'text-muted'">
+          {{ data.closed ? '締め済み · ' + new Date(data.closed_at).toLocaleDateString('ja-JP', {timeZone:'Asia/Tokyo'}) + ' 確定' : '未締め · 最新の記録で集計中' }}
+        </span>
+        <button v-if="!mine && data.can_close && !row" class="btn btn-sm btn-outline-primary" :disabled="busy" @click="toggleClose">
+          {{ data.closed ? '締めを解除' : 'この月を締める' }}
+        </button>
+      </div>
+      <p v-if="mine && !row" class="small">この月の評価記録はありません。</p>
       <div v-if="!mine && !row">
         <div class="line my-3">
           <input v-model="query" type="search" class="form-control search" aria-label="名前で検索" placeholder="名前で検索">
@@ -95,7 +113,7 @@ onMounted(() => load())
       <template v-if="row">
         <div v-if="!mine" class="line my-3">
           <button class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="select(null)">一覧へ戻る</button>
-          <button v-if="!form" class="btn btn-sm btn-primary" @click="start">加点・減点を登録</button>
+          <button v-if="!form && !data.closed" class="btn btn-sm btn-primary" @click="start">加点・減点を登録</button>
         </div>
         <div class="summary">
           <div><small>月間合計</small><strong>{{ row.total }} P</strong></div>
@@ -140,7 +158,8 @@ onMounted(() => load())
       </template>
       <footer class="small text-muted">
         月内に遅刻がなければ、月末に実出勤日数 × 1P を加算します。{{ data.ended ? '月末分を含む集計です。' : '見込みは合計に含みません。' }}
-        <div v-if="!mine">遅刻・早退は予約タイムラインの「予約不可時間」で評価への反映を選びます。日給の精算には影響しません。</div>
+        <div v-if="data.closed">締めた時点の点数です。以降の変更は締めを解除すると反映されます。</div>
+        <div v-else-if="!mine">遅刻・早退は予約タイムラインの「予約不可時間」で評価への反映を選びます。日給の精算には影響しません。</div>
       </footer>
     </template>
   </section>

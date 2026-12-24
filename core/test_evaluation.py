@@ -47,6 +47,34 @@ class EvaluationTest(TestCase):
         self.assertEqual(self.staff.get("/api/cast/evaluations/").status_code, 403)
         self.assertEqual(self.staff.get(self.url, {"month":"2024-13"}).status_code, 400)
 
+    def test_close_reopen_snapshot(self):
+        manager = self.login("manager")
+        change = {"action": "close", "month": "2024-02"}
+        body = dict(cast=self.cast.pk, date="2024-02-28", reason="急募出勤")
+        pk = self.staff.post(self.url, body).data["id"]
+        Cast.objects.create(store=self.store, name="別の人")
+        self.assertEqual(self.staff.post(self.url, change).status_code, 403)
+        self.assertEqual(manager.post(self.url, dict(change, month="2099-01")).status_code, 400)
+        saved = manager.post(self.url, change, format="json").data["close_id"]
+        self.assertEqual(manager.post(self.url, change).status_code, 400)
+        self.assertEqual(manager.post(self.url, {"void": pk}).status_code, 400)
+        self.assertEqual(self.staff.post(self.url, dict(body, reason="無欠")).status_code, 400)
+        ShiftAssignment.objects.create(**self.scope, date=self.day, start_time="12:00",
+                                       end_time="18:00", clocked_in_at=self.start)
+        url = "/api/cast/evaluations/?month=2024-02"
+        mine = self.owner.get(url).data
+        self.assertTrue(mine["closed"])
+        self.assertEqual([r["total"] for r in mine["rows"]], [3])
+        self.assertNotIn("entry", mine["rows"][0]["history"][0])
+        reopen = dict(change, action="reopen", close_id=saved)
+        self.assertEqual(self.staff.post(self.url, reopen, format="json").status_code, 403)
+        self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 200)
+        self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 4)
+        self.assertEqual(manager.post(self.url, {"void": pk}).status_code, 200)
+        self.assertEqual(manager.post(self.url, change).status_code, 200)
+        self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 400)
+        self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 1)
+
     def test_month_end_late_and_reversal(self):
         for offset, hour in [(0, 10), (0, 14), (1, 10), (-1, 10), (-2, 10)]:
             ShiftAssignment.objects.create(**self.scope, date=self.day + timedelta(days=offset),

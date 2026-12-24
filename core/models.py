@@ -1909,6 +1909,24 @@ class DailySettlementAuditEvent(models.Model):
         return f"DailySettlement#{self.settlement_id} {self.action}"
 
 
+class EvaluationClose(models.Model):
+    store = models.ForeignKey(Store, on_delete=models.CASCADE)
+    month = models.DateField()
+    rows = models.JSONField()
+    closed_at = models.DateTimeField(auto_now_add=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                  related_name="+", null=True)
+    reopened_at = models.DateTimeField(null=True)
+    reopened_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    related_name="+", null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["store", "month"], condition=models.Q(reopened_at__isnull=True),
+            name="one_active_evaluation_close",
+        )]
+
+
 class EvaluationEntry(models.Model):
     """Manual adjustments only. Never enters the settlement ledger."""
     store = models.ForeignKey(Store, on_delete=models.CASCADE)
