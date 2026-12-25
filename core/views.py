@@ -1115,11 +1115,8 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def done(self, request, pk=None):
-        """旧画面からは施術終了と会計確定を区別できない。"""
-        order = self.get_object()
-        if order.payment_method == Order.PaymentMethod.CARD and order.card_payment_confirmed_at is None:
-            return Response({"detail": "カード決済を確認してください。"}, status=400)
-        return Response({"detail": "画面が更新されました。再読み込みして予約の状態を確認してください。"}, status=409)
+        """旧画面は終了の再送と会計確定を区別できないため、終了だけを許可する。"""
+        return self._advance_order(request, "finish", legacy=True)
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OrderSerializer)
     @action(detail=True, methods=["post"])
@@ -1128,13 +1125,18 @@ class OrderViewSet(viewsets.ModelViewSet):
         intent = request.data.get("action") if isinstance(request.data, dict) else None
         if intent not in ("finish", "finalize") or not request.data.get("expected_updated_at"):
             raise ValidationError("操作と予約の更新日時を指定してください。")
+        return self._advance_order(request, intent)
+
+    def _advance_order(self, request, intent, *, legacy=False):
         target = Order.Status.DONE if intent == "finalize" else Order.Status.PENDING_FINALIZE
         order = self.get_object()
         with transaction.atomic():
             order = self._lock_order_for_mutation(order)
-            if order.status == target:
-                return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
-            require_current_order(order, request.data["expected_updated_at"], required=True)
+            self.check_object_permissions(request, order)
+            if not legacy:
+                if order.status == target:
+                    return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
+                require_current_order(order, request.data["expected_updated_at"], required=True)
             if (
                 order.payment_method == Order.PaymentMethod.CARD
                 and order.card_payment_confirmed_at is None
@@ -1142,6 +1144,11 @@ class OrderViewSet(viewsets.ModelViewSet):
                 return Response(
                     {"detail": "店舗でカード決済を確認し、本予約にしてから施術を進めてください。"},
                     status=status.HTTP_400_BAD_REQUEST,
+                )
+            if legacy and order.status == Order.Status.PENDING_FINALIZE:
+                return Response(
+                    {"detail": "施術は終了済みです。会計を確定するには画面を再読み込みし、金額と支払い方法を確認してください。"},
+                    status=status.HTTP_409_CONFLICT,
                 )
             if intent == "finish" and order.status in (Order.Status.CONFIRMED, Order.Status.IN_PROGRESS):
                 order.status = Order.Status.PENDING_FINALIZE
@@ -1161,7 +1168,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 )
             order.updated_by = request.user
             order.save(update_fields=["status", "updated_by", "updated_at"])
-        return Response(OrderSerializer(order).data)
+        return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     @extend_schema(request=ExtensionApplySerializer, responses=OrderSerializer)
     @action(detail=True, methods=["post"])
