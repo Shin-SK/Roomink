@@ -1168,7 +1168,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 )
             order.updated_by = request.user
             order.save(update_fields=["status", "updated_by", "updated_at"])
-        return Response(OrderSerializer(order).data)
+        return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     @extend_schema(request=ExtensionApplySerializer, responses=OrderSerializer)
     @action(detail=True, methods=["post"])

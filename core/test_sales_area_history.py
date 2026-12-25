@@ -199,6 +199,7 @@ class SalesAreaHistoryTest(TestCase):
                 result = self.client.post(path)
                 self.assertEqual(result.status_code, 200, result.data)
                 self.assertEqual(result.data["status"], Order.Status.PENDING_FINALIZE)
+                self.assertTrue(result.data["can_modify"])
                 order.refresh_from_db()
                 stamp = order.updated_at
                 self.assertEqual(order.updated_by, self.manager)
@@ -210,12 +211,22 @@ class SalesAreaHistoryTest(TestCase):
                 self.assertEqual(order.status, Order.Status.PENDING_FINALIZE)
                 self.assertFalse(order.sales_area_logs.exists())
                 advance = f"/api/orders/{order.pk}/advance/"
-                self.assertEqual(self.client.post(advance, body, format="json").status_code, 200)
+                final = self.client.post(advance, body, format="json")
+                self.assertEqual(final.status_code, 200)
+                self.assertTrue(final.data["can_modify"])
                 self.assertEqual(self.client.post(path).status_code, 400)
                 order.refresh_from_db()
                 self.assertEqual(order.status, Order.Status.DONE)
                 self.assertEqual(order.sales_area_logs.count(), 1)
                 order.delete()
+
+    def test_manager_can_continue_after_explicit_finish_of_past_order(self):
+        order = self.order(status=Order.Status.IN_PROGRESS)
+        body = {"action": "finish", "expected_updated_at": order.updated_at.isoformat()}
+        response = self.client.post(f"/api/orders/{order.pk}/advance/", body, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["can_modify"])
+        self.assertEqual(response.data["status"], Order.Status.PENDING_FINALIZE)
 
     def test_legacy_finish_rejects_cancelled_and_requested(self):
         for initial in (Order.Status.CANCELLED, Order.Status.REQUESTED):
