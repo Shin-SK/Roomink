@@ -438,7 +438,21 @@ async function confirmCashReviewCancellation() {
   finally { acting.value = false }
 }
 
+const advanceUnknown = ref(false)
+async function checkAdvance() {
+  acting.value = true
+  try {
+    order.value = await api.getOrder(props.id)
+    advanceUnknown.value = false
+  } catch {
+    advanceUnknown.value = true
+  } finally {
+    acting.value = false
+  }
+}
+
 async function doDone() {
+  if (acting.value || advanceUnknown.value || !canDone.value) return
   const prevStatus = order.value?.status
   // 会計確定（PENDING_FINALIZE → DONE）の事前チェック：支払い方法必須
   if (prevStatus === 'PENDING_FINALIZE') {
@@ -452,14 +466,19 @@ async function doDone() {
   if (!confirm(`この予約を「${label}」にしますか？`)) return
   acting.value = true
   try {
-    order.value = await api.doneOrder(props.id)
+    const action = prevStatus === 'PENDING_FINALIZE' ? 'finalize' : 'finish'
+    order.value = await api.doneOrder(props.id, action, order.value.updated_at)
     // 会計確定（DONE化）まで進めたらダッシュボードへ戻す
     if (prevStatus === 'PENDING_FINALIZE' && order.value?.status === 'DONE') {
       setTimeout(() => router.push('/op/dashboard'), 1200)
       return
     }
   } catch (e) {
-    alert(e.message)
+    await checkAdvance()
+    if (!advanceUnknown.value) {
+      alert(e.status && e.status !== 409 && e.status !== 404 ? e.message :
+        '予約の最新状態を取得しました。内容を確認してから次の操作に進んでください。')
+    }
   } finally {
     acting.value = false
   }
@@ -1042,8 +1061,12 @@ async function saveRecipientCustomerLink() {
             >
               <i class="ti ti-check"></i> {{ order.payment_method === 'CARD' ? '内容を確認して決済案内を送信' : '予約を確定してSMSを送信' }}
             </button>
+            <div v-if="advanceUnknown" class="alert alert-warning" role="alert">
+              通信が切れたため、処理結果を確認できません。予約の状態を確認してください。
+              <button class="btn btn-outline-dark w-100 mt-2" :disabled="acting" @click="checkAdvance">最新の状態を確認</button>
+            </div>
             <button
-              v-if="canDone"
+              v-else-if="canDone"
               class="btn btn-primary btn-lg w-100"
               :disabled="acting"
               @click="doDone"

@@ -182,11 +182,28 @@ class SalesAreaHistoryTest(TestCase):
     def test_manager_completion_endpoint_records_area_and_repeat_does_not_duplicate(self):
         order = self.order(status=Order.Status.PENDING_FINALIZE)
         path = f"/api/orders/{order.pk}/done/"
-        self.assertEqual(self.client.post(path).status_code, 200)
-        self.assertEqual(self.client.post(path).status_code, 400)
+        self.assertEqual(self.client.post(path).status_code, 409)
+        body = {"action": "finalize", "expected_updated_at": order.updated_at.isoformat()}
+        path = path.replace("/done/", "/advance/")
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 200)
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 200)
         order.refresh_from_db()
         self.assertEqual(order.sales_area_id, self.area.pk)
         self.assertEqual(order.sales_area_logs.count(), 1)
+
+    def test_lost_finish_response_never_confirms_payment(self):
+        order = self.order(status=Order.Status.IN_PROGRESS)
+        path = f"/api/orders/{order.pk}/advance/"
+        body = {"action": "finish", "expected_updated_at": order.updated_at.isoformat()}
+        for _ in range(2):
+            response = self.client.post(path, body, format="json")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["status"], "PENDING_FINALIZE")
+        self.assertEqual(self.client.post(path.replace("/advance/", "/done/")).status_code, 409)
+        self.assertEqual(self.client.post(path, {**body, "action": "finalize"}, format="json").status_code, 409)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PENDING_FINALIZE)
+        self.assertEqual(order.sales_area_logs.count(), 0)
 
     def test_cast_completion_endpoint_records_area(self):
         user = get_user_model().objects.create_user("area_cast")

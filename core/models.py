@@ -111,7 +111,8 @@ class Store(models.Model):
     line_add_friend_url = models.URLField(blank=True, default="")
     line_channel_secret = EncryptedTextField(blank=True, default="")
     line_channel_access_token = EncryptedTextField(blank=True, default="")
-    line_is_enabled = models.BooleanField(default=False)
+    # 旧版が読む line_is_enabled 列は移行0129のトリガーで個別OFF時に閉じる。
+    line_is_enabled = models.BooleanField(default=False, db_column="line_connection_enabled")
     cast_line_enabled = models.BooleanField(default=True, db_default=True)
 
     @property

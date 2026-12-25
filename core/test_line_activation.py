@@ -18,6 +18,28 @@ User = get_user_model()
 
 
 class StoreLineActivationApiTest(TestCase):
+    def test_old_binary_cannot_reactivate_paused_notifications(self):
+        from django.db import connection
+        now = timezone.now()
+        def legacy_enabled():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT line_is_enabled FROM core_store WHERE id=%s", [self.store.pk])
+                return cursor.fetchone()[0]
+        Store.objects.filter(pk=self.store.pk).update(line_started_at=now)
+        self.assertTrue(legacy_enabled())
+        Store.objects.filter(pk=self.store.pk).update(cast_line_enabled=False)
+        self.assertFalse(legacy_enabled())
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE core_store SET line_is_enabled=TRUE WHERE id=%s", [self.store.pk])
+        self.assertFalse(legacy_enabled())
+        self.store.refresh_from_db()
+        self.assertTrue(self.store.line_is_operational)
+        self.assertFalse(self.store.cast_line_active)
+        self.assertEqual(self.store.line_started_at, now)
+        self.store.cast_line_enabled = True
+        self.store.save(update_fields=["cast_line_enabled"])
+        self.assertTrue(legacy_enabled())
+
     def setUp(self):
         self.store = Store.objects.create(
             name="開始待ち店舗",

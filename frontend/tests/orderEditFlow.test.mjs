@@ -203,6 +203,40 @@ test('completed order cancellation requires confirmation, sends revision and res
   }
 })
 
+test('a lost finish response requires a state check and never retries as payment', async () => {
+  let offline = false
+  const calls = []
+  let order = { ...initial, status: 'IN_PROGRESS' }
+  globalThis.__advanceApi = {
+    getOrder: async () => { if (offline) throw Error('offline'); return order },
+    getCustomers: async () => [], getPaymentFeeSettings: async () => ({}), getOrderSmsLogs: async () => [],
+    doneOrder: async (...args) => {
+      calls.push(args)
+      order = { ...latest, status: 'PENDING_FINALIZE' }
+      offline = true
+      throw Error('lost')
+    },
+  }
+  const { state, unmount } = await mountSource('../src/pages/op/OrderDetail.vue', { id: 1 }, code => code
+    .replace(/import \{ useRouter \} from 'vue-router'/, 'const useRouter = () => ({ push() {} })')
+    .replace(/import LayoutOperator from .*\n/, 'const LayoutOperator = {}\n')
+    .replace(/import OrderForm from .*\n/, 'const OrderForm = {}\n')
+    .replace(/import \{ api \} from .*\n/, 'const api = globalThis.__advanceApi\n')
+    .replace(/import \{ getAuthRole \} from .*\n/, "const getAuthRole = () => 'manager'\n"))
+  const prior = globalThis.confirm
+  globalThis.confirm = () => true
+  try {
+    await state.doDone()
+    assert.equal(state.advanceUnknown, true)
+    await state.doDone()
+    offline = false
+    await state.checkAdvance()
+    assert.equal(state.advanceUnknown, false)
+    assert.equal(state.doneLabel, '会計確定')
+    assert.deepEqual(calls, [[1, 'finish', initial.updated_at]])
+  } finally { globalThis.confirm = prior; delete globalThis.__advanceApi; unmount() }
+})
+
 test('settled cancellation waits for an explicit daily cash choice and keeps input after a conflict', async () => {
   const baseline = { ...initial, status: 'DONE', can_modify: true, can_correct_accounting: true }
   const calls = []

@@ -1115,11 +1115,26 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def done(self, request, pk=None):
-        """1ステップずつ前進: CONFIRMED/IN_PROGRESS → PENDING_FINALIZE → DONE
-        DONE化(会計確定)時は payment_method が CARD/CASH/PAYPAY のいずれかである必要がある"""
+        """旧画面からは施術終了と会計確定を区別できない。"""
+        order = self.get_object()
+        if order.payment_method == Order.PaymentMethod.CARD and order.card_payment_confirmed_at is None:
+            return Response({"detail": "カード決済を確認してください。"}, status=400)
+        return Response({"detail": "画面が更新されました。再読み込みして予約の状態を確認してください。"}, status=409)
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OrderSerializer)
+    @action(detail=True, methods=["post"])
+    def advance(self, request, pk=None):
+        """旧APIが操作の指定を無視して会計まで進めないよう、別URLにする。"""
+        intent = request.data.get("action") if isinstance(request.data, dict) else None
+        if intent not in ("finish", "finalize") or not request.data.get("expected_updated_at"):
+            raise ValidationError("操作と予約の更新日時を指定してください。")
+        target = Order.Status.DONE if intent == "finalize" else Order.Status.PENDING_FINALIZE
         order = self.get_object()
         with transaction.atomic():
             order = self._lock_order_for_mutation(order)
+            if order.status == target:
+                return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
+            require_current_order(order, request.data["expected_updated_at"], required=True)
             if (
                 order.payment_method == Order.PaymentMethod.CARD
                 and order.card_payment_confirmed_at is None
@@ -1128,9 +1143,9 @@ class OrderViewSet(viewsets.ModelViewSet):
                     {"detail": "店舗でカード決済を確認し、本予約にしてから施術を進めてください。"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if order.status in (Order.Status.CONFIRMED, Order.Status.IN_PROGRESS):
+            if intent == "finish" and order.status in (Order.Status.CONFIRMED, Order.Status.IN_PROGRESS):
                 order.status = Order.Status.PENDING_FINALIZE
-            elif order.status == Order.Status.PENDING_FINALIZE:
+            elif intent == "finalize" and order.status == Order.Status.PENDING_FINALIZE:
                 if order.payment_method not in (
                     Order.PaymentMethod.CARD, Order.PaymentMethod.CASH, Order.PaymentMethod.PAYPAY,
                 ):

@@ -258,7 +258,7 @@ export const api = {
   confirmCardPayment: (id) => request('POST', `/orders/${id}/confirm-card-payment/`),
   cancelOrder: (id, body = {}) => request('POST', `/orders/${id}/cancel/`, body),
   getCancellationCheckout: (id) => request('GET', `/orders/${id}/cancellation-checkout/`),
-  doneOrder: (id) => request('POST', `/orders/${id}/done/`),
+  doneOrder: (id, action, expected_updated_at) => request('POST', `/orders/${id}/advance/`, { action, expected_updated_at }),
   applyExtension: (id, body) => request('POST', `/orders/${id}/apply_extension/`, body),
   applyNominationFee: (id, nomination_fee_id) => request('POST', `/orders/${id}/apply_nomination_fee/`, { nomination_fee_id }),
   applyDiscount: (id, discount_id) => request('POST', `/orders/${id}/apply_discount/`, { discount_id }),
