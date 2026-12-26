@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import (Cast, Course, Customer, EvaluationEntry, Order, PointLog,
+from .models import (Cast, Course, Customer, EvaluationClose, EvaluationEntry, Order, PointLog,
                      ShiftAssignment, Store, UserProfile)
 
 
@@ -47,6 +47,16 @@ class EvaluationTest(TestCase):
         self.assertEqual(self.staff.get("/api/cast/evaluations/").status_code, 403)
         self.assertEqual(self.staff.get(self.url, {"month":"2024-13"}).status_code, 400)
 
+    def test_legacy_month_keeps_its_original_bonus_and_history(self):
+        legacy = dict(id=self.cast.pk, name=self.cast.name, days=3, late=1, bonus=0,
+                      added=0, deducted=-5, total=-5, history=[
+                          dict(date="2024-02-28", reason="遅刻", points=-5, source="勤怠")])
+        EvaluationClose.objects.create(store=self.store, month=self.day.replace(day=1), rows=[legacy])
+        ShiftAssignment.objects.create(**self.scope, date=self.day, start_time="12:00",
+                                       end_time="18:00", clocked_in_at=self.start)
+        self.assertEqual(self.row(), legacy)
+        self.assertEqual(self.owner.get("/api/cast/evaluations/?month=2024-02").data["rows"], [legacy])
+
     def test_close_reopen_snapshot(self):
         manager = self.login("manager")
         change = {"action": "close", "month": "2024-02"}
@@ -75,13 +85,13 @@ class EvaluationTest(TestCase):
         self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 400)
         self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 1)
 
-    def test_month_end_late_and_reversal(self):
+    def test_daily_attendance_late_early_leave_and_reversal(self):
         for offset, hour in [(0, 10), (0, 14), (1, 10), (-1, 10), (-2, 10)]:
             ShiftAssignment.objects.create(**self.scope, date=self.day + timedelta(days=offset),
                 start_time=f"{hour}:00", end_time="17:00", is_absent=offset == -1,
                 clocked_in_at=None if offset == -2 else self.start + timedelta(days=offset))
         with patch("core.evaluation.current_day", return_value=date(2024, 2, 29)):
-            self.assertEqual((self.row()["total"], self.row()["bonus"]), (0, 2))
+            self.assertEqual((self.row()["total"], self.row()["bonus"]), (2, 2))
         self.assertEqual(self.row()["total"], 2)
         body = dict(cast=self.cast.pk, type="LATE", start_at=self.start.isoformat(),
                     end_at=(self.start + timedelta(hours=1)).isoformat())
@@ -89,11 +99,14 @@ class EvaluationTest(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         url = self.blocks + str(response.data["id"]) + "/"
         self.assertEqual(self.row()["total"], 2)
-        for hours, total in [(1, -5), (0, 0), (None, 2)]:
+        for hours, total in [(1, -4), (0, 1), (None, 2)]:
             self.assertEqual(self.staff.patch(url, {"evaluation_hours": hours}, format="json").status_code, 200)
             self.assertEqual(self.row()["total"], total)
         self.staff.patch(url, {"evaluation_hours": 1, "type": "EARLY_LEAVE"}, format="json")
-        self.assertEqual(self.row()["total"], -3)
+        self.assertEqual(self.row()["total"], -4)
+        mine = self.owner.get("/api/cast/evaluations/?month=2024-02").data["rows"][0]
+        self.assertTrue(mine["daily_bonus"])
+        self.assertEqual([h["date"] for h in mine["history"] if h["points"] == 1], ["2024-02-29"])
         self.staff.delete(url)
         self.assertEqual(self.row()["total"], 2)
 
@@ -145,8 +158,20 @@ class EvaluationTest(TestCase):
             customer=Customer.objects.create(store=self.store, phone="00000000000"),
             status="DONE", nomination_fee_name="本指名", extension_duration=30)
         self.assertEqual(self.row()["total"], 7)
-        for label, total in [("姫予約", 7), ("指名", 4), ("フリー", 2)]:
+        for label, total in [("姫予約", 7), ("指名", 4), ("フリー", 2), ("姫予約(初指名)", 7),
+                             ("姫予約(本指名)", 7), ("姫予約(指名料込み)", 7), ("姫予約（本指名）", 7),
+                             ("姫予約(その他)", 2)]:
             Order.objects.filter(pk=order.pk).update(nomination_fee_name=label)
             self.assertEqual(self.row()["total"], total)
+        for course, cases in [
+            ("スタンダードコース120分", [(0, 0), (29, 0), (30, 2), (45, 2), (60, 4)]),
+            ("フラッグシップコース", [(14, 0), (15, 1), (30, 2), (45, 3)]),
+            ("別コース", [(60, 2)]),
+        ]:
+            for minutes, points in cases:
+                with self.subTest(course=course, minutes=minutes):
+                    Order.objects.filter(pk=order.pk).update(course_name=course,
+                        extension_duration=minutes, nomination_fee_name="姫予約(本指名)")
+                    self.assertEqual(self.row()["total"], 5 + points)
         Order.objects.filter(pk=order.pk).update(status="CANCELLED")
         self.assertEqual(self.row()["total"], 0)

@@ -121,7 +121,10 @@ onMounted(() => load())
           <div><small>減点</small><b :class="{minus:row.deducted}">{{ row.deducted }}</b></div>
           <div><small>実出勤</small><b>{{ row.days }}日</b></div>
         </div>
-        <p class="small my-2">
+        <p v-if="row.daily_bonus" class="small my-2">
+          出勤加点（遅刻・早退なし）　<b>{{ signed(row.bonus) }}P</b>
+        </p>
+        <p v-else class="small my-2">
           無遅刻出勤{{ data.ended ? '' : 'の見込み' }}　
           <b>{{ row.late ? '対象外（遅刻 ' + row.late + '日）' : signed(row.bonus) + 'P' }}</b>
         </p>
@@ -157,7 +160,8 @@ onMounted(() => load())
         </details>
       </template>
       <footer class="small text-muted">
-        月内に遅刻がなければ、月末に実出勤日数 × 1P を加算します。{{ data.ended ? '月末分を含む集計です。' : '見込みは合計に含みません。' }}
+        <div v-if="data.rows[0]?.daily_bonus">実出勤日ごとに1Pを加算します。評価に反映した遅刻・早退がある日は加算しません。</div>
+        <div v-else-if="data.rows.length">月内に遅刻がなければ、月末に実出勤日数 × 1P を加算します。{{ data.ended ? '月末分を含む集計です。' : '見込みは合計に含みません。' }}</div>
         <div v-if="data.closed">締めた時点の点数です。以降の変更は締めを解除すると反映されます。</div>
         <div v-else-if="!mine">遅刻・早退は予約タイムラインの「予約不可時間」で評価への反映を選びます。日給の精算には影響しません。</div>
       </footer>

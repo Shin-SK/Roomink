@@ -145,7 +145,7 @@ onMounted(resetForm)
                 <option v-if="unavailableType === 'LATE'" :value="0">遅刻のみ記録（減点なし）</option>
                 <option v-for="h in 24" :key="h" :value="h">{{ h }}時間分（−{{ h * 5 }}P）</option>
               </select>
-              <span v-if="unavailableType === 'LATE' && hours !== null" class="text-danger">この月の無遅刻加点も対象外になります。</span>
+              <span v-if="hours !== null" class="text-danger">この営業日の出勤加点（＋1P）も対象外になります。</span>
             </label>
             <div class="col-md-9">
               <label class="form-label small">メモ（任意）</label>

@@ -27,11 +27,17 @@ MANUAL = {
     "アンケート未記入": -1, "ルーム清掃不備": -3,
 }
 NOMINATIONS = {"本指名": 5, "姫予約": 5, "指名": 2, "写真指名": 2, "ネット指名": 2}
+NOMINATIONS.update({f"姫予約({kind})": 5 for kind in ("初指名", "本指名", "指名料込み")})
 ABSENCE = ("当欠", "無欠", "シフト確定後欠勤")
 
 
-def punctual_bonus(work_days, late_days):
-    return 0 if late_days else len(work_days)
+def extension_points(course_name, minutes):
+    # Count complete units only. Keep the flat award for other/legacy courses.
+    if "フラッグシップ" in course_name:
+        return minutes // 15
+    if "スタンダード" in course_name:
+        return (minutes // 30) * 2
+    return 2 if minutes else 0
 
 
 def current_day(store):
@@ -78,6 +84,7 @@ def report(store, month, owner=None):
     scope = {"store": store, "cast_id__in": list(rows)}
     work = defaultdict(set)
     late = defaultdict(set)
+    excluded = defaultdict(set)
 
     def record(pk, day, reason, points, source, **extra):
         rows[pk]["history"].append(dict(date=day.isoformat(), reason=reason, points=points,
@@ -94,21 +101,25 @@ def report(store, month, owner=None):
     orders = Order.objects.filter(**scope, status=Order.Status.DONE, start__gte=start,
                                   start__lt=end).only("start", "cast_id", "nomination_fee_name",
                                                      "nomination_fee_id", "nomination_fee_price",
-                                                     "extension_duration")
+                                                     "course_name", "extension_duration")
     for order in orders.order_by("start", "id"):
         day = business_date_for_datetime(order.start, *clock)
         label = nomination_label(order)
-        if label in NOMINATIONS:
-            record(order.cast_id, day, label, NOMINATIONS[label], "注文")
+        key = (label or "").replace("（", "(").replace("）", ")")
+        if key in NOMINATIONS:
+            record(order.cast_id, day, label, NOMINATIONS[key], "注文")
         if order.extension_duration:
             minutes = order.extension_duration
-            record(order.cast_id, day, f"コース延長 {minutes}分", 2, "注文")
+            points = extension_points(order.course_name, minutes)
+            if points:
+                record(order.cast_id, day, f"コース延長 {minutes}分", points, "注文")
 
     events = CastUnavailableTime.objects.filter(
         **scope, start_at__gte=start, start_at__lt=end,
         type__in=["LATE", "EARLY_LEAVE"], evaluation_hours__isnull=False)
     for event in events.order_by("start_at", "id"):
         day = business_date_for_datetime(event.start_at, *clock)
+        excluded[event.cast_id].add(day)
         if event.type == "LATE":
             late[event.cast_id].add(day)
         hours = event.evaluation_hours
@@ -128,12 +139,12 @@ def report(store, month, owner=None):
         record(pk, day, "当欠", MANUAL["当欠"], "勤怠")
 
     for pk, row in rows.items():
-        bonus = punctual_bonus(work[pk], late[pk])
-        if ended and bonus:
-            record(pk, last, f"無遅刻出勤 {len(work[pk])}日", bonus, "月末")
+        eligible = work[pk] - excluded[pk]
+        for day in sorted(eligible):
+            record(pk, day, "出勤（遅刻・早退なし）", 1, "勤怠")
         history = row["history"]
         history.sort(key=lambda e: e["date"], reverse=True)
-        row.update(days=len(work[pk]), late=len(late[pk]), bonus=bonus,
+        row.update(days=len(work[pk]), late=len(late[pk]), bonus=len(eligible), daily_bonus=True,
                    added=sum(max(e["points"], 0) for e in history),
                    deducted=sum(min(e["points"], 0) for e in history))
         row["total"] = row["added"] + row["deducted"]
