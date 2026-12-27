@@ -72,6 +72,55 @@ class CastAccountProvisioningTest(TestCase):
         credentials = {k: body[k] for k in ("username", "password")}
         self.assertEqual(client.post("/api/auth/login/", credentials, format="json", HTTP_X_CSRFTOKEN=csrf).status_code, 200)
 
+    def test_legacy_retry_cannot_overwrite_reissued_same_id(self):
+        from django.contrib.admin.models import LogEntry
+        from core.models import CastLoginInvitation
+        manager = self.client_as(self.manager)
+        url = f"/api/casts/{self.cast.pk}/"
+        issue = url + "provision-account/"
+        legacy = dict(username="same_cast", password="prior-temp-123")
+        issued = manager.post(issue, legacy, format="json")
+        self.assertEqual(issued.status_code, 200)
+        stale = dict(legacy, account_version=issued.data["account_version"])
+        removed = manager.post(url + "remove-account/", {"account_version": stale["account_version"]})
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(manager.post(issue, legacy).status_code, 400)
+        fresh = dict(legacy, password="new-temp-123", account_version=removed.data["account_version"])
+        active = manager.post(issue, fresh, format="json")
+        self.assertEqual(active.status_code, 200)
+        for request in (legacy, stale, fresh, dict(legacy, account_version=None)):
+            self.assertEqual(manager.post(issue, request, format="json").status_code, 400)
+        self.cast.refresh_from_db()
+        self.assertTrue(self.cast.user.check_password(fresh["password"]))
+        self.assertEqual(CastLoginInvitation.objects.get(user=self.cast.user).secret, fresh["password"])
+        self.assertEqual(LogEntry.objects.filter(change_message__contains="cast.login.").count(), 3)
+        LogEntry.objects.all().delete()
+        self.assertEqual(manager.post(issue, legacy).status_code, 400)
+        valid = dict(legacy, password="reset-temp-123", account_version=active.data["account_version"])
+        self.assertEqual(manager.post(issue, valid, format="json").status_code, 200)
+        self.assertEqual(manager.post(issue, legacy).status_code, 400)
+
+    def test_inflight_self_change_cannot_replace_reissued_password(self):
+        manager = self.client_as(self.manager)
+        url = f"/api/casts/{self.cast.pk}/"
+        issue = url + "provision-account/"
+        credentials = dict(username="same_cast", password="prior-temp-123")
+        issued = manager.post(issue, credentials)
+        self.cast.refresh_from_db()
+        # Authentication has completed, but this request has not yet saved.
+        inflight = self.client_as(self.cast.user)
+        removed = manager.post(url + "remove-account/", {"account_version": issued.data["account_version"]})
+        fresh = dict(credentials, password="new-temp-123", account_version=removed.data["account_version"])
+        self.assertEqual(manager.post(issue, fresh).status_code, 200)
+        response = inflight.post("/api/auth/change-password/", {
+            "current_password": credentials["password"],
+            "new_password": "River8Moon!",
+            "new_password_confirm": "River8Moon!",
+        }, format="json")
+        self.assertEqual(response.status_code, 403)
+        self.cast.refresh_from_db()
+        self.assertTrue(self.cast.user.check_password(fresh["password"]))
+
     def test_pending_invitation_deleted_and_shared_user_protected(self):
         from core.models import CastLoginInvitation, StoreMembership
         manager = self.client_as(self.manager)

@@ -284,12 +284,19 @@ def auth_logout(request):
 
 @extend_schema(operation_id="auth_change_password", request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
 @api_view(["POST"])
+@transaction.atomic
 def auth_change_password(request):
     current_password = request.data.get("current_password", "")
     new_password = request.data.get("new_password", "")
     new_password_confirm = request.data.get("new_password_confirm", "")
 
-    if not request.user.check_password(current_password):
+    # Serialize with account retirement/reissue, including requests authenticated
+    # before the manager's change. Never write the stale session's user object.
+    user = get_user_model().objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
+    if user is None or user.password != request.user.password:
+        return Response({"detail": "ログイン情報が変更されたため、保存できません。"},
+                        status=status.HTTP_403_FORBIDDEN)
+    if not user.check_password(current_password):
         return Response(
             {"current_password": ["現在のパスワードが正しくありません。"]},
             status=status.HTTP_400_BAD_REQUEST,
@@ -306,19 +313,19 @@ def auth_change_password(request):
         )
 
     try:
-        validate_password_for_role(new_password, user=request.user)
+        validate_password_for_role(new_password, user=user)
     except DjangoValidationError as exc:
         return Response(
             {"new_password": exc.messages},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    request.user.set_password(new_password)
-    request.user.save(update_fields=["password"])
+    user.set_password(new_password)
+    user.save(update_fields=["password"])
     # Keep only this browser signed in. Other sessions retain the old auth hash
     # and are rejected on their next authenticated request.
-    update_session_auth_hash(request, request.user)
-    apply_session_expiry(request, request.user)
+    update_session_auth_hash(request, user)
+    apply_session_expiry(request, user)
     logger.info("Password changed: user_id=%s", request.user.pk)
     return Response({
         "ok": True,
@@ -3777,6 +3784,7 @@ class CastViewSet(viewsets.ModelViewSet):
         return Response(data, headers={"Cache-Control": "private, no-store"})
 
     def _locked_account(self, request, *, deleting=False):
+        from .models import CastLoginGuard
         from .services.cast_user import account_version
         cast = Cast.objects.select_for_update().get(pk=self.get_object().pk, store=get_user_store(request))
         if cast.is_booking_queue:
@@ -3788,7 +3796,9 @@ class CastViewSet(viewsets.ModelViewSet):
                     or not UserProfile.objects.filter(user=user, store=cast.store, role=UserProfile.Role.CAST).exists()):
                 raise ValidationError({"detail": "本人専用アカウントのみ操作できます。"})
         version = request.data.get("account_version")
-        if deleting or version is not None or (cast.user_id and not cast.user.is_active):
+        if not version and CastLoginGuard.objects.filter(cast_id=cast.pk).exists():
+            raise ValidationError({"detail": "削除履歴があるため、最新のキャスト管理画面から発行・再設定してください。"})
+        if deleting or "account_version" in request.data or (cast.user_id and not cast.user.is_active):
             if version != account_version(cast):
                 raise ValidationError({"detail": "ログイン情報が変わりました。最新の状態を確認してください。"})
         return cast
@@ -3798,13 +3808,14 @@ class CastViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def remove_account(self, request, pk=None):
         from uuid import uuid4
-        from .models import CastLoginInvitation
+        from .models import CastLoginGuard, CastLoginInvitation
         from .services.cast_user import record_account_change
         cast = self._locked_account(request, deleting=True)
         user = cast.user
         if not user or not user.is_active:
             raise ValidationError({"detail": "ログイン情報は未登録です。"})
         # Keep the user PK for historical references. Retire both credentials and sessions.
+        CastLoginGuard.objects.get_or_create(cast_id=cast.pk)
         user.is_active = False
         user.username = f"retired_{uuid4().hex}"
         user.set_unusable_password()
@@ -3816,7 +3827,7 @@ class CastViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="provision-account")
     @transaction.atomic
     def provision_account(self, request, pk=None):
-        from .models import CastLoginInvitation
+        from .models import CastLoginGuard, CastLoginInvitation
 
         from .services.cast_user import record_account_change
         from django.db import IntegrityError
@@ -3826,6 +3837,7 @@ class CastViewSet(viewsets.ModelViewSet):
         resetting = bool(cast.user_id and cast.user.is_active)
         try:
             if cast.user_id and not resetting:
+                CastLoginGuard.objects.get_or_create(cast_id=cast.pk)
                 cast.user.username = serializer.validated_data["username"]
                 cast.user.save(update_fields=["username"])
             user = provision_cast_account(cast, **serializer.validated_data)
