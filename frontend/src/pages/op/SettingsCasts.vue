@@ -642,17 +642,18 @@ async function restoreExpense(h) {
                 <strong class="text-break user-select-all">{{ currentCast.account_username }}</strong>
                 <button type="button" class="btn btn-sm btn-link p-1" @click="copyId">IDをコピー</button>
               </div>
-              <div class="d-flex flex-wrap gap-2 mt-2">
+              <div v-if="!accountForm" class="d-flex flex-wrap gap-2 mt-2">
                 <button v-if="currentCast.account_enabled && currentCast.account_status !== 'active'" type="button" class="btn btn-sm btn-outline-primary"
                   :disabled="accountSaving" @click="showInvitation">仮パスワードを表示</button>
-                <button type="button" class="btn btn-sm btn-primary" :disabled="accountSaving" @click="accountForm ? closeAccountForm() : accountForm = true">
-                  {{ accountForm ? '閉じる' : currentCast.account_enabled ? '仮パスワードを再設定' : 'ログイン情報を新規発行' }}
+                <button type="button" class="btn btn-sm btn-primary" :disabled="accountSaving" @click="closeAccountForm(); accountForm = true">
+                  {{ currentCast.account_enabled ? '仮パスワードを再設定' : 'ログイン情報を新規発行' }}
                 </button>
               </div>
               <div v-if="accountForm" class="mt-3">
                 <div v-if="!currentCast.account_enabled" class="mb-2">
-                  <label class="form-label small">ログインID</label>
+                  <label for="cast-id" class="form-label small">ログインID</label>
                   <input
+                    id="cast-id"
                     v-model="accountUsername"
                     type="text"
                     class="form-control"
@@ -661,9 +662,11 @@ async function restoreExpense(h) {
                   >
                 </div>
                 <div class="mb-2">
-                  <label class="form-label small">仮パスワード</label>
+                  <label for="cast-password" class="form-label small">仮パスワード</label>
                   <div class="input-group">
                     <input
+                      id="cast-password"
+                      maxlength="128"
                       v-model="accountPassword"
                       :type="showAccountPassword ? 'text' : 'password'"
                       class="form-control"
@@ -675,8 +678,7 @@ async function restoreExpense(h) {
                       {{ showAccountPassword ? '隠す' : '表示' }}
                     </button>
                   </div>
-                  <div class="d-flex justify-content-between align-items-center gap-2 mt-1">
-                    <small class="text-muted">8文字以上。大文字や記号は必須ではありません。</small>
+                  <div class="mt-1">
                     <button type="button" class="btn btn-link btn-sm p-0 text-nowrap" @click="generateAccountPassword">
                       安全な仮パスワードを作る
                     </button>
@@ -684,12 +686,13 @@ async function restoreExpense(h) {
                 </div>
                 <button
                   type="button"
-                  class="btn btn-outline-primary btn-sm"
+                  class="btn btn-primary btn-sm"
                   :disabled="accountSaving || !accountUsername.trim() || accountPassword.trim().length < 8"
                   @click="provisionAccount"
                 >
-                  {{ accountSaving ? '保存中...' : (casts.find(c => c.id === editingId)?.account_enabled ? '再設定する' : '発行する') }}
+                  {{ accountSaving ? '保存中...' : (currentCast.account_enabled ? '再設定する' : '発行する') }}
                 </button>
+                <button type="button" class="btn btn-sm btn-link ms-2" :disabled="accountSaving" @click="closeAccountForm">キャンセル</button>
               </div>
               <p v-if="accountMessage" role="status" class="small mt-2">{{ accountMessage }}</p>
               <div v-if="issuedCredentialText" class="border rounded p-2 mt-2">
