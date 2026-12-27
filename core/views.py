@@ -3741,8 +3741,11 @@ class CastViewSet(viewsets.ModelViewSet):
     serializer_class = CastSerializer
 
     def get_queryset(self):
+        from django.db.models import Exists, OuterRef
+        from .models import CastLoginInvitation
         store = get_user_store(self.request)
-        return super().get_queryset().filter(store=store)
+        invitations = CastLoginInvitation.objects.filter(store=store, user_id=OuterRef("user_id"))
+        return super().get_queryset().filter(store=store).annotate(pending_login=Exists(invitations))
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -3755,6 +3758,8 @@ class CastViewSet(viewsets.ModelViewSet):
             username = f"cast_{cast.pk}_{get_random_string(6).lower()}"
             user = provision_cast_account(cast, username, password)
             CastLoginInvitation.objects.create(user=user, store=cast.store, secret=password)
+            from .services.cast_user import record_account_change
+            record_account_change(cast, self.request.user, "issue")
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"], url_path="login-invitation")
@@ -3771,25 +3776,67 @@ class CastViewSet(viewsets.ModelViewSet):
             data = {"username": cast.user.username, "password": invitation.secret}
         return Response(data, headers={"Cache-Control": "private, no-store"})
 
+    def _locked_account(self, request, *, deleting=False):
+        from .services.cast_user import account_version
+        cast = Cast.objects.select_for_update().get(pk=self.get_object().pk, store=get_user_store(request))
+        if cast.is_booking_queue:
+            raise ValidationError({"detail": "フリー受付には発行できません。"})
+        if cast.user_id:
+            user = get_user_model().objects.select_for_update().get(pk=cast.user_id)
+            cast.user = user
+            if (user.is_staff or user.is_superuser or user.store_memberships.exists()
+                    or not UserProfile.objects.filter(user=user, store=cast.store, role=UserProfile.Role.CAST).exists()):
+                raise ValidationError({"detail": "本人専用アカウントのみ操作できます。"})
+        version = request.data.get("account_version")
+        if deleting or version is not None or (cast.user_id and not cast.user.is_active):
+            if version != account_version(cast):
+                raise ValidationError({"detail": "ログイン情報が変わりました。最新の状態を確認してください。"})
+        return cast
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=CastSerializer)
+    @action(detail=True, methods=["post"], url_path="remove-account")
+    @transaction.atomic
+    def remove_account(self, request, pk=None):
+        from uuid import uuid4
+        from .models import CastLoginInvitation
+        from .services.cast_user import record_account_change
+        cast = self._locked_account(request, deleting=True)
+        user = cast.user
+        if not user or not user.is_active:
+            raise ValidationError({"detail": "ログイン情報は未登録です。"})
+        # Keep the user PK for historical references. Retire both credentials and sessions.
+        user.is_active = False
+        user.username = f"retired_{uuid4().hex}"
+        user.set_unusable_password()
+        user.save(update_fields=["username", "password", "is_active"])
+        CastLoginInvitation.objects.filter(user=user).delete()
+        record_account_change(cast, request.user, "remove")
+        return Response(self.get_serializer(cast).data)
+
     @action(detail=True, methods=["post"], url_path="provision-account")
     @transaction.atomic
     def provision_account(self, request, pk=None):
         from .models import CastLoginInvitation
 
-        cast = Cast.objects.select_for_update().get(pk=self.get_object().pk)
-        if cast.is_booking_queue or (cast.user_id and not UserProfile.objects.filter(
-            user_id=cast.user_id, store=cast.store, role=UserProfile.Role.CAST,
-        ).exists()):
-            return Response({"detail": "このアカウントは発行できません。"}, status=400)
+        from .services.cast_user import record_account_change
+        from django.db import IntegrityError
+        cast = self._locked_account(request)
         serializer = CastAccountProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        resetting = bool(cast.user_id and cast.user.is_active)
         try:
+            if cast.user_id and not resetting:
+                cast.user.username = serializer.validated_data["username"]
+                cast.user.save(update_fields=["username"])
             user = provision_cast_account(cast, **serializer.validated_data)
             CastLoginInvitation.objects.update_or_create(
                 user=user, defaults={"store": cast.store, "secret": serializer.validated_data["password"]},
             )
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "このログインIDは使用できません。"}) from exc
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
+        record_account_change(cast, request.user, "reset" if resetting else "issue")
         cast.refresh_from_db()
         return Response(CastSerializer(cast, context={"request": request}).data)
 

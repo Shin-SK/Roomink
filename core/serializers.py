@@ -178,6 +178,8 @@ class CastSerializer(serializers.ModelSerializer):
     line_linked = serializers.SerializerMethodField()
     account_enabled = serializers.SerializerMethodField()
     account_username = serializers.SerializerMethodField()
+    account_status = serializers.SerializerMethodField()
+    account_version = serializers.SerializerMethodField()
     expense_templates = CastExpenseTemplateInputSerializer(
         many=True,
         required=False,
@@ -206,7 +208,23 @@ class CastSerializer(serializers.ModelSerializer):
         return obj.user_id is not None and obj.user.is_active
 
     def get_account_username(self, obj) -> str:
-        return obj.user.username if obj.user_id else ""
+        return obj.user.username if self.get_account_enabled(obj) else ""
+
+    def get_account_status(self, obj) -> str | None:
+        if obj.is_booking_queue:
+            return None
+        if not self.get_account_enabled(obj):
+            return "unregistered"
+        if hasattr(obj, "pending_login"):
+            pending = obj.pending_login
+        else:
+            from .models import CastLoginInvitation
+            pending = CastLoginInvitation.objects.filter(user_id=obj.user_id, store_id=obj.store_id).exists()
+        return "pending" if pending else "active"
+
+    def get_account_version(self, obj) -> str:
+        from .services.cast_user import account_version
+        return account_version(obj)
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_preferred_areas(self, obj):

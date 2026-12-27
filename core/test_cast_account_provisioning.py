@@ -27,6 +27,64 @@ class CastAccountProvisioningTest(TestCase):
         client.force_authenticate(user)
         return client
 
+    def test_retire_reissue_preserves_history_and_revokes_sessions(self):
+        from django.contrib.admin.models import LogEntry
+        from core.models import CastLoginInvitation, ShiftAssignment
+        manager = self.client_as(self.manager)
+        url = f"/api/casts/{self.cast.pk}/"
+        issue = url + "provision-account/"
+        remove = url + "remove-account/"
+        body = {"username": "test_cast", "password": "temp-12345"}
+        issued = manager.post(issue, body, format="json").data
+        self.assertEqual(issued["account_status"], "pending")
+        self.cast.refresh_from_db()
+        user = self.cast.user
+        shift = ShiftAssignment.objects.create(store=self.store, cast=self.cast, date="2026-12-27",
+                                               start_time="10:00", end_time="15:00")
+        old = APIClient()
+        old.force_login(user)
+        current = manager.get(url).data
+        self.assertEqual(current["account_status"], "active")
+        token = {"account_version": current["account_version"]}
+        self.assertEqual(self.client_as(self.staff).post(remove, token).status_code, 403)
+        other = self.create_operator("another", self.other_store, UserProfile.Role.MANAGER)
+        self.assertEqual(self.client_as(other).post(remove, token).status_code, 404)
+        self.assertEqual(manager.post(remove, {}).status_code, 400)
+        removed = manager.post(remove, token).data
+        self.assertEqual(removed["account_status"], "unregistered")
+        self.assertEqual(removed["account_username"], "")
+        user.refresh_from_db()
+        self.assertFalse(user.is_active or user.has_usable_password())
+        self.assertFalse(CastLoginInvitation.objects.filter(user=user).exists())
+        self.assertEqual(manager.post(issue, body).status_code, 400)
+        self.assertEqual(manager.post(remove, token).status_code, 400)
+        body.update(account_version=removed["account_version"], username="new_cast", password="fresh-12345")
+        new = manager.post(issue, body, format="json")
+        self.assertEqual(new.data["account_status"], "pending")
+        self.assertEqual(new.data["account_username"], "new_cast")
+        self.assertEqual(manager.post(remove, token).status_code, 400)
+        self.assertEqual(manager.post(issue, body, format="json").status_code, 400)
+        self.assertNotIn("_auth_user_id", old.get("/api/auth/me/").wsgi_request.session)
+        self.assertTrue(ShiftAssignment.objects.filter(pk=shift.pk, cast__user=user).exists())
+        self.assertEqual(LogEntry.objects.filter(change_message__endswith="login.remove").count(), 1)
+        client = APIClient()
+        csrf = client.get("/api/auth/csrf/").data["csrf_token"]
+        credentials = {k: body[k] for k in ("username", "password")}
+        self.assertEqual(client.post("/api/auth/login/", credentials, format="json", HTTP_X_CSRFTOKEN=csrf).status_code, 200)
+
+    def test_pending_invitation_deleted_and_shared_user_protected(self):
+        from core.models import CastLoginInvitation, StoreMembership
+        manager = self.client_as(self.manager)
+        cast = manager.post("/api/casts/", {"name": "確認"}, format="json").data
+        url = f"/api/casts/{cast['id']}/remove-account/"
+        token = {"account_version": cast["account_version"]}
+        membership = StoreMembership.objects.create(user_id=cast["user"], store=self.other_store, role="staff")
+        self.assertEqual(manager.post(url, token).status_code, 400)
+        membership.delete()
+        self.assertTrue(CastLoginInvitation.objects.exists())
+        self.assertEqual(manager.post(url, token).status_code, 200)
+        self.assertFalse(CastLoginInvitation.objects.exists())
+
     def test_manager_can_issue_login_for_existing_cast(self):
         response = self.client_as(self.manager).post(
             f"/api/casts/{self.cast.pk}/provision-account/",
