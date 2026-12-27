@@ -33,7 +33,7 @@ ABSENCE = ("当欠", "無欠", "シフト確定後欠勤")
 
 def extension_points(course_name, minutes):
     # Count complete units only. Keep the flat award for other/legacy courses.
-    if "フラッグシップ" in course_name:
+    if "フラッグシップ" in course_name or course_name in {"フラッグ70分", "フラッグ100分"}:
         return minutes // 15
     if "スタンダード" in course_name:
         return (minutes // 30) * 2
