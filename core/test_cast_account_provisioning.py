@@ -100,6 +100,40 @@ class CastAccountProvisioningTest(TestCase):
         self.assertEqual(manager.post(issue, valid, format="json").status_code, 200)
         self.assertEqual(manager.post(issue, legacy).status_code, 400)
 
+    def test_rollback_keeps_guard_after_first_login_and_without_audit_log(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.contrib.admin.models import LogEntry
+        from django.db import connection
+        from core.models import CastLoginGuard, CastLoginInvitation
+
+        manager = self.client_as(self.manager)
+        url = f"/api/casts/{self.cast.pk}/"
+        issue = url + "provision-account/"
+        old = dict(username="rollback_cast", password="first-temp-123")
+        issued = manager.post(issue, old, format="json")
+        removed = manager.post(url + "remove-account/",
+                               {"account_version": issued.data["account_version"]}, format="json")
+        self.assertEqual(removed.status_code, 200)
+        fresh = dict(old, password="second-temp-123", account_version=removed.data["account_version"])
+        self.assertEqual(manager.post(issue, fresh, format="json").status_code, 200)
+        self.cast.refresh_from_db()
+        owner = APIClient()
+        csrf = owner.get("/api/auth/csrf/").data["csrf_token"]
+        login = owner.post("/api/auth/login/", {"username": old["username"], "password": fresh["password"]},
+                           format="json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(login.status_code, 200)
+        self.assertFalse(CastLoginInvitation.objects.filter(user=self.cast.user).exists())
+        LogEntry.objects.filter(user=self.manager).delete()
+        migration = import_module("core.migrations.0130_cast_login_guard")
+        with self.assertRaisesRegex(RuntimeError, "Keep cast login guards"):
+            migration.refuse_guard_loss(apps, connection.schema_editor())
+        self.assertTrue(CastLoginGuard.objects.filter(cast=self.cast).exists())
+        self.assertEqual(manager.post(issue, old, format="json").status_code, 400)
+        self.cast.refresh_from_db()
+        self.assertTrue(self.cast.user.check_password(fresh["password"]))
+        self.assertFalse(self.cast.user.check_password(old["password"]))
+
     def test_inflight_self_change_cannot_replace_reissued_password(self):
         manager = self.client_as(self.manager)
         url = f"/api/casts/{self.cast.pk}/"
