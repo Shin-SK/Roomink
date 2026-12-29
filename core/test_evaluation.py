@@ -85,6 +85,27 @@ class EvaluationTest(TestCase):
         self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 400)
         self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 1)
 
+    def test_monthly_preview_and_close_match_legacy_clients(self):
+        manager = self.login("manager")
+        for offset in (0, 1):
+            ShiftAssignment.objects.create(**self.scope, date=self.day + timedelta(days=offset),
+                start_time="12:00", end_time="17:00", clocked_in_at=self.start + timedelta(days=offset))
+        with patch("core.evaluation.current_day", return_value=date(2024, 2, 29)):
+            row = self.row()
+            self.assertFalse(row["daily_bonus"])
+            self.assertEqual((row["bonus"], row["total"]), (2, 0))
+        self.assertEqual(self.row()["total"], 2)
+        body = dict(cast=self.cast.pk, type="LATE", start_at=self.start.isoformat(),
+                    end_at=(self.start + timedelta(hours=1)).isoformat(), evaluation_hours=0)
+        self.assertEqual(self.staff.post(self.blocks, body, format="json").status_code, 201)
+        row = self.row()
+        self.assertEqual((row["late"], row["bonus"], row["total"]), (1, 0, 0))
+        self.assertEqual(manager.post(self.url, {"action": "close", "month": "2024-02"}).status_code, 200)
+        with patch("core.evaluation.DAILY_ATTENDANCE_BONUS", True):
+            self.assertEqual(self.row(), row)
+            self.assertEqual(self.owner.get("/api/cast/evaluations/?month=2024-02").data["rows"], [row])
+
+    @patch("core.evaluation.DAILY_ATTENDANCE_BONUS", True)
     def test_daily_attendance_late_early_leave_and_reversal(self):
         for offset, hour in [(0, 10), (0, 14), (1, 10), (-1, 10), (-2, 10)]:
             ShiftAssignment.objects.create(**self.scope, date=self.day + timedelta(days=offset),

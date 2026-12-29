@@ -30,6 +30,10 @@ NOMINATIONS = {"本指名": 5, "姫予約": 5, "指名": 2, "写真指名": 2, "
 NOMINATIONS.update({f"姫予約({kind})": 5 for kind in ("初指名", "本指名", "指名料込み")})
 ABSENCE = ("当欠", "無欠", "シフト確定後欠勤")
 
+# Keep every reader and the month-close transaction on the same rule until
+# clients with the hard-coded monthly explanation have been phased out.
+DAILY_ATTENDANCE_BONUS = False
+
 
 def extension_points(course_name, minutes):
     # Count complete units only. Keep the flat award for other/legacy courses.
@@ -139,12 +143,19 @@ def report(store, month, owner=None):
         record(pk, day, "当欠", MANUAL["当欠"], "勤怠")
 
     for pk, row in rows.items():
-        eligible = work[pk] - excluded[pk]
-        for day in sorted(eligible):
-            record(pk, day, "出勤（遅刻・早退なし）", 1, "勤怠")
+        if DAILY_ATTENDANCE_BONUS:
+            eligible = work[pk] - excluded[pk]
+            bonus = len(eligible)
+            for day in sorted(eligible):
+                record(pk, day, "出勤（遅刻・早退なし）", 1, "勤怠")
+        else:
+            bonus = 0 if late[pk] else len(work[pk])
+            if ended and bonus:
+                record(pk, last, f"無遅刻出勤 {bonus}日", bonus, "月末")
         history = row["history"]
         history.sort(key=lambda e: e["date"], reverse=True)
-        row.update(days=len(work[pk]), late=len(late[pk]), bonus=len(eligible), daily_bonus=True,
+        row.update(days=len(work[pk]), late=len(late[pk]), bonus=bonus,
+                   daily_bonus=DAILY_ATTENDANCE_BONUS,
                    added=sum(max(e["points"], 0) for e in history),
                    deducted=sum(min(e["points"], 0) for e in history))
         row["total"] = row["added"] + row["deducted"]
