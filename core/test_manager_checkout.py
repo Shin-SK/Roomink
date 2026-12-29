@@ -4,6 +4,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from core.close_test_helpers import day_review
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -158,7 +159,7 @@ class ManagerCheckoutTests(TestCase):
 
     def test_locked_snapshot_preserves_balance_and_cannot_register(self, _):
         before = self.row()
-        response = self.manager_client.post('/api/op/daily-settlement/lock/', {'date': str(self.day)}, format='json')
+        response = self.manager_client.post('/api/op/daily-settlement/lock/', day_review(self.manager_client, str(self.day)), format='json')
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.row()['remaining_receivable_amount'], before['remaining_receivable_amount'])
         self.assertEqual(self.manager_client.post(self.url, self.payload(), format='json').status_code, 400)

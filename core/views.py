@@ -8317,11 +8317,17 @@ class DailySettlementView(APIView):
         if err:
             return err
         from .services.daily_settlement import compute_daily_settlement
+        from .services.close_review import daily_cycle, review_id
+        cycle = daily_cycle(store, d)
         payload = compute_daily_settlement(
             store,
             d,
             allocation_amounts_fn=_allocation_amounts,
         )
+        if payload.get("settlement_status") != "LOCKED":
+            payload["review"] = review_id(store, d, cycle, payload["rows"], payload["totals"])
+            if cycle:
+                payload["totals"] = dict(payload["totals"], review_cycle=cycle)
         forecasts = [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d)
         state = public_ledger(ledger(store, d, payload.get("rows", []), forecasts))
         state["manager"] = getattr(get_request_profile(request), "role", "") == "manager"
@@ -8341,7 +8347,7 @@ class DailySettlementView(APIView):
 @document_object_api_view
 class DailySettlementLockView(APIView):
     """POST /api/op/daily-settlement/lock/ — 清算確定
-    body: { date }
+    body: { reviewed_date, review } or legacy { date, rows, totals }
     確定時点の数値をサーバーで再計算し、改ざん・古い画面の値を保存しない。
     """
     permission_classes = [IsAuthenticated, IsManager]
@@ -8350,8 +8356,8 @@ class DailySettlementLockView(APIView):
         _require_manager(request)
         store = get_user_store(request)
 
-        date_str = request.data.get("date")
-        if not date_str:
+        date_str = request.data.get("reviewed_date", request.data.get("date"))
+        if not isinstance(date_str, str) or not date_str:
             return Response({"detail": "date は必須です"}, status=status.HTTP_400_BAD_REQUEST)
         try:
             d = date_type.fromisoformat(date_str)
@@ -8376,6 +8382,9 @@ class DailySettlementLockView(APIView):
                 d,
                 allocation_amounts_fn=_allocation_amounts,
             )
+            from .services.close_review import changed, daily_cycle, reviewed_day
+            if not reviewed_day(request.data, store, d, daily_cycle(store, d), live_data):
+                return changed(d, "別の営業日に切り替えて戻り、")
             state = ledger(store, d, live_data.get("rows", []), [])
             if any(r["required"] and (not r["closed"] or r["stale"] or r["missing"] or r["unfinished"])
                    for r in state["people"]):

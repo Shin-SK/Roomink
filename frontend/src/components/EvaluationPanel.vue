@@ -1,6 +1,9 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api.js'
+import CloseChanges from './CloseChanges.vue'
+
+const previous = ref(null)
 
 const props = defineProps({ mine: Boolean })
 const data = ref(null)
@@ -33,10 +36,25 @@ async function load(month = '', change = null) {
   busy.value = true
   error.value = ''
   try {
-    if (change) await api.adjustEvaluation(change)
+    const before = data.value
+    let conflict = false
+    if (change) {
+      try {
+        await api.adjustEvaluation(change)
+      } catch (e) {
+        if (change.action !== 'reviewed_close' && change.action !== 'reopen') throw e
+        conflict = e.data?.code === 'review_changed'
+        if (!conflict) error.value = e.status ? e.message : '通信が途切れました。最新の締め状態を確認してください。'
+      }
+    }
+    if (change && !change.action) {
+      form.value = null
+      data.value = null
+    }
+    const latest = await api.evaluations(props.mine, month)
+    previous.value = conflict && !latest.closed ? before.rows : null
     form.value = null
-    data.value = null
-    data.value = await api.evaluations(props.mine, month)
+    data.value = latest
   } catch (e) {
     error.value = e.message
   } finally {
@@ -58,11 +76,12 @@ function start() {
 }
 function toggleClose() {
   const { month, closed, close_id } = data.value
+  if (!closed && !close_id) return load(month)
   const message = closed
     ? '締めを解除し、最新の注文と勤怠で再集計しますか？'
     : '全員の評価ポイントを確定しますか？ 後から解除できます。注文・勤怠・精算はそのまま変更できます。'
   if (window.confirm(month + '　' + message)) {
-    load(month, { action: closed ? 'reopen' : 'close', month, close_id })
+    load(month, { action: closed ? 'reopen' : 'reviewed_close', month, close_id })
   }
 }
 function cancel(item) {
@@ -88,14 +107,16 @@ onMounted(() => load())
     </div>
     <p v-if="busy" class="small text-muted my-2">更新中…</p>
     <template v-if="data">
+      <CloseChanges v-if="previous" :before="previous" :after="data.rows" />
       <div v-if="data.ended" class="line my-2 small">
         <span :class="data.closed ? 'text-success' : 'text-muted'">
           {{ data.closed ? '締め済み · ' + new Date(data.closed_at).toLocaleDateString('ja-JP', {timeZone:'Asia/Tokyo'}) + ' 確定' : '未締め · 最新の記録で集計中' }}
         </span>
-        <button v-if="!mine && data.can_close && !row" class="btn btn-sm btn-outline-primary" :disabled="busy" @click="toggleClose">
-          {{ data.closed ? '締めを解除' : 'この月を締める' }}
+        <button v-if="!mine && data.can_close && !row" class="btn btn-sm btn-outline-primary" :disabled="busy || !!query.trim()" @click="toggleClose">
+          {{ data.closed ? '締めを解除' : data.close_id ? 'この月を締める' : '締める前に最新の評価を確認' }}
         </button>
       </div>
+      <small v-if="data.ended && data.can_close && !row && query.trim()">検索を解除して全員の点数を確認してください。</small>
       <p v-if="mine && !row" class="small">この月の評価記録はありません。</p>
       <div v-if="!mine && !row">
         <div class="line my-3">

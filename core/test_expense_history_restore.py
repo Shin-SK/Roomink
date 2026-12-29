@@ -2,6 +2,7 @@ from unittest.mock import patch
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from core.close_test_helpers import day_review
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
@@ -99,7 +100,7 @@ class ExpenseHistoryRestoreTest(SalesAllocationTest):
     def test_locked_settlement_is_not_rewritten_by_restore(self):
         self.update(amount=7000)
         before = self.fixed.history.get(action="BASELINE")
-        self.assertEqual(self.manager_client.post("/api/op/daily-settlement/lock/", {"date": "2026-10-02"}, format="json").status_code, 200)
+        self.assertEqual(self.manager_client.post("/api/op/daily-settlement/lock/", day_review(self.manager_client, "2026-10-02"), format="json").status_code, 200)
         self.assertEqual(self.restore(before).status_code, 200)
         row = self.manager_client.get("/api/op/daily-settlement/?date=2026-10-02").data["rows"][0]
         self.assertEqual(row["fixed_expense_total"], 7000)

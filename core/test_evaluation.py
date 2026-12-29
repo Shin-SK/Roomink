@@ -65,6 +65,8 @@ class EvaluationTest(TestCase):
         Cast.objects.create(store=self.store, name="別の人")
         self.assertEqual(self.staff.post(self.url, change).status_code, 403)
         self.assertEqual(manager.post(self.url, dict(change, month="2099-01")).status_code, 400)
+        self.assertEqual(manager.post(self.url, change).status_code, 409)
+        change["close_id"] = manager.get(self.url + "?month=2024-02").data["close_id"]
         saved = manager.post(self.url, change, format="json").data["close_id"]
         self.assertEqual(manager.post(self.url, change).status_code, 400)
         self.assertEqual(manager.post(self.url, {"void": pk}).status_code, 400)
@@ -81,6 +83,8 @@ class EvaluationTest(TestCase):
         self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 200)
         self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 4)
         self.assertEqual(manager.post(self.url, {"void": pk}).status_code, 200)
+        self.assertEqual(manager.post(self.url, change).status_code, 409)
+        change["close_id"] = manager.get(self.url + "?month=2024-02").data["close_id"]
         self.assertEqual(manager.post(self.url, change).status_code, 200)
         self.assertEqual(manager.post(self.url, reopen, format="json").status_code, 400)
         self.assertEqual(self.owner.get(url).data["rows"][0]["total"], 1)
@@ -100,10 +104,24 @@ class EvaluationTest(TestCase):
         self.assertEqual(self.staff.post(self.blocks, body, format="json").status_code, 201)
         row = self.row()
         self.assertEqual((row["late"], row["bonus"], row["total"]), (1, 0, 0))
-        self.assertEqual(manager.post(self.url, {"action": "close", "month": "2024-02"}).status_code, 200)
+        token = manager.get(self.url + "?month=2024-02").data["close_id"]
+        self.assertEqual(manager.post(self.url, {"action": "close", "month": "2024-02", "close_id": token}).status_code, 200)
         with patch("core.evaluation.DAILY_ATTENDANCE_BONUS", True):
             self.assertEqual(self.row(), row)
             self.assertEqual(self.owner.get("/api/cast/evaluations/?month=2024-02").data["rows"], [row])
+
+    def test_review_changes_on_adjustment_and_reopen(self):
+        manager = self.login("manager")
+        def current():
+            return manager.get(self.url + "?month=2024-02").data["close_id"]
+        body = dict(action="reviewed_close", month="2024-02", close_id=current())
+        self.assertEqual(self.staff.post(self.url, dict(cast=self.cast.pk, date="2024-02-28", reason="急募出勤")).status_code, 201)
+        self.assertEqual(manager.post(self.url, body).status_code, 409)
+        self.assertFalse(EvaluationClose.objects.exists())
+        body["close_id"] = current()
+        self.assertEqual(manager.post(self.url, body).status_code, 200)
+        self.assertEqual(manager.post(self.url, dict(body, action="reopen", close_id=current()), format="json").status_code, 200)
+        self.assertEqual(manager.post(self.url, body).status_code, 409)
 
     @patch("core.evaluation.DAILY_ATTENDANCE_BONUS", True)
     def test_daily_attendance_late_early_leave_and_reversal(self):

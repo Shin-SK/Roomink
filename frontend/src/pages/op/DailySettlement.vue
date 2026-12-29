@@ -12,6 +12,10 @@ import EnvelopeReceiptCell from '../../components/EnvelopeReceiptCell.vue'
 import SettlementHandover from '../../components/SettlementHandover.vue'
 import CastAccountingCard from '../../components/CastAccountingCard.vue'
 import { api } from '../../api.js'
+import CloseChanges from '../../components/CloseChanges.vue'
+
+const review = ref(null)
+const previous = ref(null)
 
 const loading = ref(true)
 const error = ref('')
@@ -101,6 +105,8 @@ const csvExportUrl = computed(() => api.getDailySettlementExportUrl(selectedDate
 
 async function fetchSettlement() {
   const number = ++fetchNumber
+  previous.value = null
+  review.value = null
   loading.value = true
   error.value = ''
   try {
@@ -123,6 +129,7 @@ async function fetchSettlement() {
     accountingData.value = accounting
     rows.value = (data.rows || []).map(row => ({ ...row, confirmed_unpaid: accounting.unpaid_balances?.[row.cast_id] ?? null }))
     totals.value = data.totals || {}
+    review.value = data.review
     settlementStatus.value = data.settlement_status || 'OPEN'
     lockedAt.value = data.locked_at || null
     lockedBy.value = data.locked_by || null
@@ -138,18 +145,30 @@ async function fetchSettlement() {
 }
 
 async function doLock() {
-  if (!confirm('この日の清算を確定しますか？確定後は数値が固定されます。')) return
+  if (locking.value || loading.value) return
+  if (!review.value) return fetchSettlement()
+  const date = selectedDate.value
+  const before = rows.value
+  if (!confirm(date + ' の清算を確定しますか？ 報酬 ' + yen(totals.value.compensation) + ' ／ 売上 ' + yen(totals.value.total_sales))) return
   locking.value = true
   error.value = ''
   try {
-    await api.lockDailySettlement({
-      date: selectedDate.value,
-      rows: rows.value,
-      totals: totals.value,
-    })
-    await fetchSettlement()
-  } catch (e) {
-    error.value = e.message
+    let failure
+    try {
+      await api.lockDailySettlement({ reviewed_date: date, review: review.value })
+    } catch (e) {
+      failure = e
+    }
+    if (date !== selectedDate.value) return
+    const refresh = fetchSettlement()
+    const number = fetchNumber
+    await refresh
+    if (number !== fetchNumber || !failure || error.value) return
+    if (failure.data?.code === 'review_changed' && settlementStatus.value === 'OPEN') {
+      previous.value = before
+    } else {
+      error.value = failure.status ? failure.message : '通信が途切れました。最新の確定状態を確認してください。'
+    }
   } finally {
     locking.value = false
   }
@@ -242,6 +261,8 @@ function formatDt(iso) {
     <template #title>日給一覧</template>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <CloseChanges v-if="previous" daily :before="previous" :after="rows" />
+    <button v-if="error && !rows.length && !loading" class="btn btn-outline-primary" @click="fetchSettlement">営業日を再確認</button>
 
     <div class="card mb-4">
       <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-1 text-nowrap">
@@ -265,7 +286,7 @@ function formatDt(iso) {
             :disabled="locking"
             @click="doLock"
           >
-            <i class="ti ti-lock"></i> この日を確定
+            <i class="ti ti-lock"></i> {{ review ? 'この日を確定' : '確定前に最新の清算を確認' }}
           </button>
           <button
             v-if="settlementStatus === 'LOCKED'"
@@ -279,7 +300,7 @@ function formatDt(iso) {
       </div>
       <div class="card-body">
         <div class="daily-filters">
-          <input v-model="selectedDate" type="date" aria-label="営業日" class="form-control form-control-sm" />
+          <input v-model="selectedDate" :disabled="locking" type="date" aria-label="営業日" class="form-control form-control-sm" />
           <template v-if="!loading">
             <input type="search" class="form-control form-control-sm" v-model="search" aria-label="名前で検索" placeholder="名前で検索">
             <button v-for="[key,label] in [['','全員'],['review','要確認'],['short','受取不足'],['waiting','確認待ち']]" :key="key"

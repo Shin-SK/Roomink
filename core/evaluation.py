@@ -17,6 +17,7 @@ from .models import Cast, CastUnavailableTime, EvaluationClose, EvaluationEntry,
 from .permissions import IsManagerOrStaff
 from .services.business_datetime import business_date_for_datetime, business_day_range
 from .services.sales import nomination_label
+from .services.close_review import changed, review_id
 from .store_access import get_request_profile, get_user_store
 
 
@@ -74,6 +75,10 @@ def report(store, month, owner=None):
     through = min(today, last)
     ended = today > last
     header = dict(month=first.strftime("%Y-%m"), today=today.isoformat(), ended=ended)
+    if not owner and ended:
+        cycle = EvaluationClose.objects.filter(
+            store=store, month=first,
+        ).order_by("-pk").values_list("pk", flat=True).first()
     closed = active_close(store, first).first()
     if closed:
         saved = closed.rows
@@ -159,6 +164,9 @@ def report(store, month, owner=None):
                    added=sum(max(e["points"], 0) for e in history),
                    deducted=sum(min(e["points"], 0) for e in history))
         row["total"] = row["added"] + row["deducted"]
+    if not owner and ended:
+        # Even older panels echo close_id. Only closed months use a numeric ID.
+        header["close_id"] = review_id(store, first, cycle, list(rows.values()))
     return dict(**header, closed=False,
                 rows=list(rows.values()), reasons={} if owner else MANUAL)
 
@@ -197,9 +205,12 @@ class EvaluationView(APIView):
             first = month_start(month, today)
             if first >= today.replace(day=1):
                 raise ValidationError({"detail": "締められるのは前月以前のみです。"})
-            if request.data["action"] == "close":
+            if request.data["action"] in ("close", "reviewed_close"):
                 require_open(store, first)
-                rows = report(store, month)["rows"]
+                current = report(store, month)
+                if request.data.get("close_id") != current["close_id"]:
+                    return changed(month, "別の月に切り替えて戻り、")
+                rows = current["rows"]
                 for row in rows:
                     for item in row["history"]:
                         item.pop("entry", None)

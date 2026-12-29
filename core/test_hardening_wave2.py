@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.db import connection
+from core.close_test_helpers import day_review
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
@@ -253,7 +254,7 @@ class Wave2CsvAndDailySettlementTests(TestCase):
 
         r_lock = self.client.post(
             "/api/op/daily-settlement/lock/",
-            {"date": self.target_date.isoformat()},
+            day_review(self.client, self.target_date.isoformat()),
             format="json",
         )
         self.assertEqual(r_lock.status_code, 200)

@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from core.close_test_helpers import day_review
 from django.test import TestCase
 from . import test_sales_allocation
 from .models import CastAdjustment, CastAccountingConfirmation
@@ -60,7 +61,7 @@ class LedgerTests(TestCase):
     def test_correction_after_lock_and_accounting(self):
         lock = "/api/op/daily-settlement/lock/"
         def finish():
-            return self.manager_client.post(lock, {"date": str(self.day)}, format="json").status_code
+            return self.manager_client.post(lock, day_review(self.manager_client, str(self.day)), format="json").status_code
         self.assertEqual(finish(), 409)
         self.post("close", 10000, 400, reason="")
         self.post("close", 10000)
@@ -114,7 +115,7 @@ class LedgerTests(TestCase):
         lock = "/api/op/daily-settlement/lock/"
         self.post("close", 0)
         self.assertEqual(self.row()["balance"], -15000)
-        self.assertEqual(self.manager_client.post(lock, {"date": str(self.day)}, format="json").status_code, 200)
+        self.assertEqual(self.manager_client.post(lock, day_review(self.manager_client, str(self.day)), format="json").status_code, 200)
         for offset, price, cash, take, after in (
             (30, 16000, False, 0, -23000), (31, 64000, True, 55000, 0)
         ):
@@ -133,7 +134,7 @@ class LedgerTests(TestCase):
                 self.assertEqual(self.row(day)["deposit"], 5000)
             self.post("close", take, date=str(day))
             self.assertEqual(self.row(day)["balance"], after)
-            self.assertEqual(self.manager_client.post(lock, {"date": str(day)}, format="json").status_code, 200)
+            self.assertEqual(self.manager_client.post(lock, day_review(self.manager_client, str(day)), format="json").status_code, 200)
 
     def test_revoke_before_write_and_legacy_readonly(self):
         from django.contrib.auth import get_user_model
@@ -192,7 +193,7 @@ class LedgerTests(TestCase):
         self.clock.return_value = next_day
         args = dict(date=str(next_day), month="2026-10")
         self.post("refund", 200, 400, **args)
-        result = self.manager_client.post("/api/op/daily-settlement/lock/", {"date": str(self.day)}, format="json")
+        result = self.manager_client.post("/api/op/daily-settlement/lock/", day_review(self.manager_client, str(self.day)), format="json")
         self.assertEqual(result.status_code, 200)
         self.post("round_off", date=str(next_day), version=self.state(next_day)["policy_version"],
                   gate=self.state()["revision"])
