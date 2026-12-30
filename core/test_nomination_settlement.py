@@ -2,6 +2,7 @@ import csv
 import io
 from datetime import timedelta
 
+from core.close_test_helpers import day_review
 from django.test import TestCase
 from django.db import connection
 from django.db.migrations.loader import MigrationLoader
@@ -70,7 +71,7 @@ class NominationSettlementTest(TestCase):
         self.prepare_four_orders(enabled=False)
         response = self.manager_client.get(f"/api/op/daily-settlement/?date={self.day}")
         self.assertEqual(response.data["rows"][0]["back_amount"], 60500)
-        locked = self.manager_client.post("/api/op/daily-settlement/lock/", {"date": str(self.day)}, format="json")
+        locked = self.manager_client.post("/api/op/daily-settlement/lock/", day_review(self.manager_client, str(self.day)), format="json")
         self.assertEqual(locked.status_code, 200)
         before = self.manager_client.get(f"/api/op/daily-settlement/export/?date={self.day}").content
         self.store.nomination_fullback_enabled = True

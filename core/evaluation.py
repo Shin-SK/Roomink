@@ -17,6 +17,7 @@ from .models import Cast, CastUnavailableTime, EvaluationClose, EvaluationEntry,
 from .permissions import IsManagerOrStaff
 from .services.business_datetime import business_date_for_datetime, business_day_range
 from .services.sales import nomination_label
+from .services.close_review import changed, review_id
 from .store_access import get_request_profile, get_user_store
 
 
@@ -27,11 +28,21 @@ MANUAL = {
     "アンケート未記入": -1, "ルーム清掃不備": -3,
 }
 NOMINATIONS = {"本指名": 5, "姫予約": 5, "指名": 2, "写真指名": 2, "ネット指名": 2}
+NOMINATIONS.update({f"姫予約({kind})": 5 for kind in ("初指名", "本指名", "指名料込み")})
 ABSENCE = ("当欠", "無欠", "シフト確定後欠勤")
 
+# Keep every reader and the month-close transaction on the same rule until
+# clients with the hard-coded monthly explanation have been phased out.
+DAILY_ATTENDANCE_BONUS = False
 
-def punctual_bonus(work_days, late_days):
-    return 0 if late_days else len(work_days)
+
+def extension_points(course_name, minutes):
+    # Count complete units only. Keep the flat award for other/legacy courses.
+    if "フラッグシップ" in course_name or course_name in {"フラッグ70分", "フラッグ100分"}:
+        return minutes // 15
+    if "スタンダード" in course_name:
+        return (minutes // 30) * 2
+    return 2 if minutes else 0
 
 
 def current_day(store):
@@ -64,6 +75,10 @@ def report(store, month, owner=None):
     through = min(today, last)
     ended = today > last
     header = dict(month=first.strftime("%Y-%m"), today=today.isoformat(), ended=ended)
+    if not owner and ended:
+        cycle = EvaluationClose.objects.filter(
+            store=store, month=first,
+        ).order_by("-pk").values_list("pk", flat=True).first()
     closed = active_close(store, first).first()
     if closed:
         saved = closed.rows
@@ -78,6 +93,7 @@ def report(store, month, owner=None):
     scope = {"store": store, "cast_id__in": list(rows)}
     work = defaultdict(set)
     late = defaultdict(set)
+    excluded = defaultdict(set)
 
     def record(pk, day, reason, points, source, **extra):
         rows[pk]["history"].append(dict(date=day.isoformat(), reason=reason, points=points,
@@ -94,21 +110,25 @@ def report(store, month, owner=None):
     orders = Order.objects.filter(**scope, status=Order.Status.DONE, start__gte=start,
                                   start__lt=end).only("start", "cast_id", "nomination_fee_name",
                                                      "nomination_fee_id", "nomination_fee_price",
-                                                     "extension_duration")
+                                                     "course_name", "extension_duration")
     for order in orders.order_by("start", "id"):
         day = business_date_for_datetime(order.start, *clock)
         label = nomination_label(order)
-        if label in NOMINATIONS:
-            record(order.cast_id, day, label, NOMINATIONS[label], "注文")
+        key = (label or "").replace("（", "(").replace("）", ")")
+        if key in NOMINATIONS:
+            record(order.cast_id, day, label, NOMINATIONS[key], "注文")
         if order.extension_duration:
             minutes = order.extension_duration
-            record(order.cast_id, day, f"コース延長 {minutes}分", 2, "注文")
+            points = extension_points(order.course_name, minutes)
+            if points:
+                record(order.cast_id, day, f"コース延長 {minutes}分", points, "注文")
 
     events = CastUnavailableTime.objects.filter(
         **scope, start_at__gte=start, start_at__lt=end,
         type__in=["LATE", "EARLY_LEAVE"], evaluation_hours__isnull=False)
     for event in events.order_by("start_at", "id"):
         day = business_date_for_datetime(event.start_at, *clock)
+        excluded[event.cast_id].add(day)
         if event.type == "LATE":
             late[event.cast_id].add(day)
         hours = event.evaluation_hours
@@ -128,15 +148,25 @@ def report(store, month, owner=None):
         record(pk, day, "当欠", MANUAL["当欠"], "勤怠")
 
     for pk, row in rows.items():
-        bonus = punctual_bonus(work[pk], late[pk])
-        if ended and bonus:
-            record(pk, last, f"無遅刻出勤 {len(work[pk])}日", bonus, "月末")
+        if DAILY_ATTENDANCE_BONUS:
+            eligible = work[pk] - excluded[pk]
+            bonus = len(eligible)
+            for day in sorted(eligible):
+                record(pk, day, "出勤（遅刻・早退なし）", 1, "勤怠")
+        else:
+            bonus = 0 if late[pk] else len(work[pk])
+            if ended and bonus:
+                record(pk, last, f"無遅刻出勤 {bonus}日", bonus, "月末")
         history = row["history"]
         history.sort(key=lambda e: e["date"], reverse=True)
         row.update(days=len(work[pk]), late=len(late[pk]), bonus=bonus,
+                   daily_bonus=DAILY_ATTENDANCE_BONUS,
                    added=sum(max(e["points"], 0) for e in history),
                    deducted=sum(min(e["points"], 0) for e in history))
         row["total"] = row["added"] + row["deducted"]
+    if not owner and ended:
+        # Even older panels echo close_id. Only closed months use a numeric ID.
+        header["close_id"] = review_id(store, first, cycle, list(rows.values()))
     return dict(**header, closed=False,
                 rows=list(rows.values()), reasons={} if owner else MANUAL)
 
@@ -175,9 +205,12 @@ class EvaluationView(APIView):
             first = month_start(month, today)
             if first >= today.replace(day=1):
                 raise ValidationError({"detail": "締められるのは前月以前のみです。"})
-            if request.data["action"] == "close":
+            if request.data["action"] in ("close", "reviewed_close"):
                 require_open(store, first)
-                rows = report(store, month)["rows"]
+                current = report(store, month)
+                if request.data.get("close_id") != current["close_id"]:
+                    return changed(month, "別の月に切り替えて戻り、")
+                rows = current["rows"]
                 for row in rows:
                     for item in row["history"]:
                         item.pop("entry", None)

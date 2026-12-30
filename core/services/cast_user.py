@@ -10,6 +10,24 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
+def account_version(cast):
+    from django.utils.crypto import salted_hmac
+    user = cast.user
+    state = (cast.pk, cast.store_id, cast.user_id, user and user.is_active,
+             user and user.password, user and user.last_login)
+    return salted_hmac("cast.account.version", repr(state), algorithm="sha256").hexdigest()
+
+
+def record_account_change(cast, actor, operation):
+    from django.contrib.admin.models import CHANGE, LogEntry
+    from django.contrib.contenttypes.models import ContentType
+    LogEntry.objects.create(
+        user=actor, content_type=ContentType.objects.get_for_model(Cast),
+        object_id=str(cast.pk), object_repr=f"Cast #{cast.pk}",
+        action_flag=CHANGE, change_message=f"store={cast.store_id} cast.login.{operation}",
+    )
+
+
 def ensure_user_profile(user, store, role=UserProfile.Role.CAST):
     """User に対して UserProfile が無ければ作成し、あれば返す."""
     profile, created = UserProfile.objects.get_or_create(

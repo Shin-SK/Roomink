@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import LayoutOperator from '../../components/LayoutOperator.vue'
 import { api } from '../../api.js'
 import { uploadToCloudinary } from '../../cloudinary.js'
@@ -23,6 +23,52 @@ const showAccountPassword = ref(false)
 const accountSaving = ref(false)
 const accountMessage = ref('')
 const issuedCredentialText = ref('')
+const currentCast = computed(() => casts.value.find(c => c.id === editingId.value))
+const loginLabels = { pending: '初回ログイン待ち', active: '有効', unregistered: '未登録' }
+const accountForm = ref(false)
+
+async function copyId() {
+  try {
+    await navigator.clipboard.writeText(currentCast.value.account_username)
+    accountMessage.value = 'ログインIDをコピーしました。'
+  } catch {
+    accountMessage.value = 'ログインIDを選択してコピーしてください。'
+  }
+}
+
+function closeAccountForm() {
+  accountForm.value = showAccountPassword.value = false
+  issuedCredentialText.value = accountPassword.value = accountMessage.value = ''
+}
+
+async function refreshAccount(id) {
+  await loadCasts()
+  if (editingId.value === id && currentCast.value) {
+    closeAccountForm()
+    accountUsername.value = currentCast.value.account_username || ''
+  }
+}
+
+async function removeAccount() {
+  const cast = currentCast.value
+  if (accountSaving.value || !cast?.account_enabled || !cast.account_version) return
+  if (!window.confirm(cast.name + 'さんのログイン情報を削除しますか？\n全端末でログインできなくなり、本人による精算提出もできなくなります。\nキャスト・予約・精算履歴は残り、LINE通知は止まりません。')) return
+  accountSaving.value = true
+  closeAccountForm()
+  formError.value = ''
+  try {
+    const updated = await api.removeCastAccount(cast.id, cast.account_version)
+    Object.assign(cast, updated)
+    if (editingId.value !== cast.id) return
+    accountUsername.value = ''
+    accountMessage.value = 'ログイン情報を削除しました。'
+  } catch (e) {
+    if (editingId.value === cast.id) formError.value = e.message
+    await refreshAccount(cast.id)
+  } finally {
+    accountSaving.value = false
+  }
+}
 watch(showForm, visible => {
   if (!visible) {
     issuedCredentialText.value = ''
@@ -49,7 +95,10 @@ async function showInvitation() {
     const data = await api.getCastInvitation(id)
     if (editingId.value !== id || !showForm.value) return
     if (data.password) issuedCredentialText.value = credentialMessage(data.username, data.password)
-    else accountMessage.value = '初回ログイン済み、または以前の発行分のため再表示できません。必要な場合のみ再発行してください。'
+    else {
+      await refreshAccount(id)
+      accountMessage.value = '再表示できません。必要な場合のみ再発行してください。'
+    }
   } catch (e) {
     if (editingId.value === id) formError.value = e.message
   } finally {
@@ -116,6 +165,7 @@ function openCreate() {
 }
 
 function openEdit(c) {
+  accountForm.value = false
   editingId.value = c.id
   form.value = {
     name: c.name,
@@ -148,29 +198,33 @@ function generateAccountPassword() {
 }
 
 async function provisionAccount() {
-  if (!editingId.value || !accountUsername.value.trim() || accountPassword.value.length < 8) return
+  if (accountSaving.value || !editingId.value || !accountUsername.value.trim() || accountPassword.value.trim().length < 8) return
   const id = editingId.value
   if (casts.value.find(c => c.id === id)?.account_enabled &&
     !window.confirm('現在のパスワードが使えなくなります。仮パスワードを再発行しますか？')) return
   accountSaving.value = true
+  formError.value = ''
   accountMessage.value = ''
   issuedCredentialText.value = ''
   try {
     const temporaryPassword = accountPassword.value
     const updated = await api.provisionCastAccount(editingId.value, {
+      account_version: currentCast.value?.account_version,
       username: accountUsername.value.trim(),
       password: temporaryPassword,
     })
     if (editingId.value !== id || !showForm.value) return await loadCasts()
     accountUsername.value = updated.account_username
+    Object.assign(currentCast.value, updated)
+    accountForm.value = showAccountPassword.value = false
     accountMessage.value = updated.account_enabled
       ? 'ログイン情報を保存しました。下の内容を本人へ共有してください。'
       : ''
     issuedCredentialText.value = credentialMessage(updated.account_username, temporaryPassword.trim())
     accountPassword.value = ''
-    await loadCasts()
   } catch (e) {
-    formError.value = e.message
+    if (editingId.value === id) formError.value = e.message
+    await refreshAccount(id)
   } finally {
     accountSaving.value = false
   }
@@ -497,7 +551,7 @@ async function restoreExpense(h) {
           <thead>
             <tr>
               <th></th>
-              <th>名前</th>
+              <th>名前・ログイン状態</th>
               <th>常時メモ</th>
               <th class="text-end">年齢</th>
               <th class="text-end">IV</th>
@@ -526,6 +580,7 @@ async function restoreExpense(h) {
               </td>
               <td class="cast-name-cell">
                 <div>{{ c.name }}</div>
+                <span v-if="c.account_status" class="login-state" :class="c.account_status">{{ loginLabels[c.account_status] }}</span>
                 <div v-if="preferredAreas(c).length" class="small text-muted mt-1">
                   希望: {{ preferredAreas(c).join(' ＞ ') }}
                 </div>
@@ -576,16 +631,79 @@ async function restoreExpense(h) {
           <div class="modal-body">
             <div v-if="formError" class="alert alert-danger">{{ formError }}</div>
             <p v-if="!editingId" class="small text-muted">登録と同時に本人用ログインを発行します。初回ログインまでは編集画面から再表示できます。</p>
-            <div v-if="editingId && !casts.find(c => c.id === editingId)?.is_booking_queue" class="mb-3">
-              <button v-if="accountUsername" type="button" class="btn btn-outline-primary"
-                :disabled="accountSaving" @click="showInvitation">ログイン情報を表示（初回ログイン前）</button>
+            <section v-if="currentCast && !currentCast.is_booking_queue" class="login-panel mb-3" aria-label="ログイン情報">
+              <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                <strong>ログイン情報</strong>
+                <span v-if="currentCast.account_status" class="login-state" :class="currentCast.account_status">{{ loginLabels[currentCast.account_status] }}</span>
+              </div>
+              <div class="small text-break mt-1">{{ currentCast.name }} さん</div>
+              <div v-if="currentCast.account_enabled" class="d-flex align-items-center gap-2 my-2 flex-wrap">
+                <span class="small text-muted">ログインID</span>
+                <strong class="text-break user-select-all">{{ currentCast.account_username }}</strong>
+                <button type="button" class="btn btn-sm btn-link p-1" @click="copyId">IDをコピー</button>
+              </div>
+              <div v-if="!accountForm" class="d-flex flex-wrap gap-2 mt-2">
+                <button v-if="currentCast.account_enabled && currentCast.account_status !== 'active'" type="button" class="btn btn-sm btn-outline-primary"
+                  :disabled="accountSaving" @click="showInvitation">仮パスワードを表示</button>
+                <button type="button" class="btn btn-sm btn-primary" :disabled="accountSaving" @click="closeAccountForm(); accountForm = true">
+                  {{ currentCast.account_enabled ? '仮パスワードを再設定' : 'ログイン情報を新規発行' }}
+                </button>
+              </div>
+              <div v-if="accountForm" class="mt-3">
+                <div v-if="!currentCast.account_enabled" class="mb-2">
+                  <label for="cast-id" class="form-label small">ログインID</label>
+                  <input
+                    id="cast-id"
+                    v-model="accountUsername"
+                    type="text"
+                    class="form-control"
+                    maxlength="150"
+                    placeholder="例: rs_cast_001"
+                  >
+                </div>
+                <div class="mb-2">
+                  <label for="cast-password" class="form-label small">仮パスワード</label>
+                  <div class="input-group">
+                    <input
+                      id="cast-password"
+                      maxlength="128"
+                      v-model="accountPassword"
+                      :type="showAccountPassword ? 'text' : 'password'"
+                      class="form-control"
+                      minlength="8"
+                      autocomplete="new-password"
+                      placeholder="8文字以上"
+                    >
+                    <button type="button" class="btn btn-outline-secondary" @click="showAccountPassword = !showAccountPassword">
+                      {{ showAccountPassword ? '隠す' : '表示' }}
+                    </button>
+                  </div>
+                  <div class="mt-1">
+                    <button type="button" class="btn btn-link btn-sm p-0 text-nowrap" @click="generateAccountPassword">
+                      安全な仮パスワードを作る
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  :disabled="accountSaving || !accountUsername.trim() || accountPassword.trim().length < 8"
+                  @click="provisionAccount"
+                >
+                  {{ accountSaving ? '保存中...' : (currentCast.account_enabled ? '再設定する' : '発行する') }}
+                </button>
+                <button type="button" class="btn btn-sm btn-link ms-2" :disabled="accountSaving" @click="closeAccountForm">キャンセル</button>
+              </div>
               <p v-if="accountMessage" role="status" class="small mt-2">{{ accountMessage }}</p>
               <div v-if="issuedCredentialText" class="border rounded p-2 mt-2">
                 <pre class="small text-wrap text-break">{{ issuedCredentialText }}</pre>
                 <button type="button" class="btn btn-primary btn-sm" @click="copyCredentials">ログイン情報をコピー</button>
                 <button type="button" class="btn btn-link btn-sm" @click="issuedCredentialText = ''">隠す</button>
               </div>
-            </div>
+              <div v-if="currentCast.account_enabled && currentCast.account_version && !accountForm" class="border-top mt-3 pt-2">
+                <button type="button" class="btn btn-sm btn-link text-danger px-0" :disabled="accountSaving" @click="removeAccount">ログイン情報を削除</button>
+              </div>
+            </section>
 
             <div class="mb-3 text-center position-relative">
               <div class="avatar-tap" @click="onAvatarTap" style="cursor: pointer; display: inline-block; position: relative;">
@@ -652,57 +770,6 @@ async function restoreExpense(h) {
               <label class="form-label">運営専用メモ</label>
               <textarea v-model="form.staff_memo" class="form-control" rows="2" placeholder="運営のみが閲覧可能なメモ"></textarea>
             </div>
-
-            <template v-if="editingId">
-              <hr class="my-3">
-              <h6 class="mb-1">本人用ログインの発行・再設定</h6>
-              <p class="small text-muted mb-3">
-                キャスト本人へ渡すユーザー名と仮パスワードを発行します。発行済みの場合は仮パスワードを再設定できます。
-              </p>
-              <div class="mb-2">
-                <label class="form-label small">ユーザー名</label>
-                <input
-                  v-model="accountUsername"
-                  type="text"
-                  class="form-control"
-                  :disabled="casts.find(c => c.id === editingId)?.account_enabled"
-                  placeholder="例: rs_cast_001"
-                >
-                <small v-if="casts.find(c => c.id === editingId)?.account_enabled" class="text-muted">
-                  発行済みのユーザー名は変更できません
-                </small>
-              </div>
-              <div class="mb-2">
-                <label class="form-label small">仮パスワード</label>
-                <div class="input-group">
-                  <input
-                    v-model="accountPassword"
-                    :type="showAccountPassword ? 'text' : 'password'"
-                    class="form-control"
-                    minlength="8"
-                    autocomplete="new-password"
-                    placeholder="8文字以上"
-                  >
-                  <button type="button" class="btn btn-outline-secondary" @click="showAccountPassword = !showAccountPassword">
-                    {{ showAccountPassword ? '隠す' : '表示' }}
-                  </button>
-                </div>
-                <div class="d-flex justify-content-between align-items-center gap-2 mt-1">
-                  <small class="text-muted">8文字以上。大文字や記号は必須ではありません。</small>
-                  <button type="button" class="btn btn-link btn-sm p-0 text-nowrap" @click="generateAccountPassword">
-                    安全な仮パスワードを作る
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                class="btn btn-outline-primary btn-sm"
-                :disabled="accountSaving || !accountUsername.trim() || accountPassword.length < 8"
-                @click="provisionAccount"
-              >
-                {{ accountSaving ? '保存中...' : (casts.find(c => c.id === editingId)?.account_enabled ? '仮パスワードを再設定' : 'ログインを発行') }}
-              </button>
-            </template>
 
             <hr class="my-3">
             <h6 class="mb-1">希望エリア</h6>
@@ -865,6 +932,11 @@ async function restoreExpense(h) {
 </template>
 
 <style scoped>
+.login-panel { padding: 16px; border: 1px solid var(--bs-border-color); border-radius: 12px; background: var(--bs-tertiary-bg, #f8fafc); }
+.login-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.login-state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #2274de; }
+.login-state.pending::before { background: #f5be18; }
+.login-state.unregistered::before { background: #df4452; }
 .avatar-overlay {
   position: absolute;
   bottom: 4px;

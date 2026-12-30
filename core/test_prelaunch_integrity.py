@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from core.close_test_helpers import day_review
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -190,7 +191,7 @@ class PrelaunchIntegrityTest(TestCase):
     def test_unlock_requires_reason_and_preserves_audit_snapshot(self):
         locked = self.client.post(
             "/api/op/daily-settlement/lock/",
-            {"date": self.day.isoformat()},
+            day_review(self.client, self.day.isoformat()),
             format="json",
         )
         self.assertEqual(locked.status_code, 200, locked.data)

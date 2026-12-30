@@ -94,10 +94,25 @@ class SalesAllocationTest(TestCase):
             {"date": self.day.isoformat(), "rows": [{"compensation": 999999}], "totals": {"store_allocation": 0}},
             format="json",
         )
-        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.status_code, 409, response.data)
+        path = "/api/op/daily-settlement/"
+        old = self.manager_client.get(path + "?date=2026-10-02").json()
+        self.assertEqual(old["settlement_status"], "OPEN")
+        self.fixed.amount = 6000
+        self.fixed.save()
+        for body in (old, {"date": old["date"]}, {"reviewed_date": old["date"], "review": old["review"]}):
+            self.assertEqual(self.manager_client.post(path + "lock/", body, format="json").status_code, 409)
+        self.fixed.amount = 5000
+        self.fixed.save()
+        old["rows"][0]["confirmed_unpaid"] = None
+        self.assertEqual(self.manager_client.post(path + "lock/", old, format="json").status_code, 200)
         locked = self.manager_client.get("/api/op/daily-settlement/?date=2026-10-02")
         self.assertEqual(locked.data["rows"][0]["compensation"], 9000)
         self.assertEqual(locked.data["totals"]["store_allocation"], 15000)
+        self.assertEqual(self.manager_client.post(path + "unlock/", dict(date=old["date"], reason="再確認")).status_code, 200)
+        self.assertEqual(self.manager_client.post(path + "lock/", old, format="json").status_code, 409)
+        fresh = self.manager_client.get(path + "?date=2026-10-02").json()
+        self.assertEqual(self.manager_client.post(path + "lock/", fresh, format="json").status_code, 200)
 
     @patch("core.views.timezone.now", return_value=datetime(2026, 10, 2, 20, tzinfo=ZoneInfo("Asia/Tokyo")))
     def test_negative_compensation_can_still_be_submitted_with_zero_cash(self, _now):

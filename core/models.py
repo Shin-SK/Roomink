@@ -395,6 +395,11 @@ class Cast(models.Model):
         return self.name
 
 
+class CastLoginGuard(models.Model):
+    """Once credentials have been retired, never trust an unversioned reset."""
+    cast = models.OneToOneField(Cast, primary_key=True, on_delete=models.CASCADE)
+
+
 class CastAreaPreference(models.Model):
     cast = models.ForeignKey(Cast, on_delete=models.CASCADE, related_name="area_preferences")
     area = models.ForeignKey(Area, on_delete=models.PROTECT, related_name="cast_preferences")

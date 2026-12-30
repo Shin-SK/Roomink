@@ -284,12 +284,19 @@ def auth_logout(request):
 
 @extend_schema(operation_id="auth_change_password", request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
 @api_view(["POST"])
+@transaction.atomic
 def auth_change_password(request):
     current_password = request.data.get("current_password", "")
     new_password = request.data.get("new_password", "")
     new_password_confirm = request.data.get("new_password_confirm", "")
 
-    if not request.user.check_password(current_password):
+    # Serialize with account retirement/reissue, including requests authenticated
+    # before the manager's change. Never write the stale session's user object.
+    user = get_user_model().objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
+    if user is None or user.password != request.user.password:
+        return Response({"detail": "ログイン情報が変更されたため、保存できません。"},
+                        status=status.HTTP_403_FORBIDDEN)
+    if not user.check_password(current_password):
         return Response(
             {"current_password": ["現在のパスワードが正しくありません。"]},
             status=status.HTTP_400_BAD_REQUEST,
@@ -306,19 +313,19 @@ def auth_change_password(request):
         )
 
     try:
-        validate_password_for_role(new_password, user=request.user)
+        validate_password_for_role(new_password, user=user)
     except DjangoValidationError as exc:
         return Response(
             {"new_password": exc.messages},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    request.user.set_password(new_password)
-    request.user.save(update_fields=["password"])
+    user.set_password(new_password)
+    user.save(update_fields=["password"])
     # Keep only this browser signed in. Other sessions retain the old auth hash
     # and are rejected on their next authenticated request.
-    update_session_auth_hash(request, request.user)
-    apply_session_expiry(request, request.user)
+    update_session_auth_hash(request, user)
+    apply_session_expiry(request, user)
     logger.info("Password changed: user_id=%s", request.user.pk)
     return Response({
         "ok": True,
@@ -3741,8 +3748,11 @@ class CastViewSet(viewsets.ModelViewSet):
     serializer_class = CastSerializer
 
     def get_queryset(self):
+        from django.db.models import Exists, OuterRef
+        from .models import CastLoginInvitation
         store = get_user_store(self.request)
-        return super().get_queryset().filter(store=store)
+        invitations = CastLoginInvitation.objects.filter(store=store, user_id=OuterRef("user_id"))
+        return super().get_queryset().filter(store=store).annotate(pending_login=Exists(invitations))
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -3755,6 +3765,8 @@ class CastViewSet(viewsets.ModelViewSet):
             username = f"cast_{cast.pk}_{get_random_string(6).lower()}"
             user = provision_cast_account(cast, username, password)
             CastLoginInvitation.objects.create(user=user, store=cast.store, secret=password)
+            from .services.cast_user import record_account_change
+            record_account_change(cast, self.request.user, "issue")
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"], url_path="login-invitation")
@@ -3771,25 +3783,72 @@ class CastViewSet(viewsets.ModelViewSet):
             data = {"username": cast.user.username, "password": invitation.secret}
         return Response(data, headers={"Cache-Control": "private, no-store"})
 
+    def _locked_account(self, request, *, deleting=False):
+        from .models import CastLoginGuard
+        from .services.cast_user import account_version
+        cast = Cast.objects.select_for_update().get(pk=self.get_object().pk, store=get_user_store(request))
+        if cast.is_booking_queue:
+            raise ValidationError({"detail": "フリー受付には発行できません。"})
+        if cast.user_id:
+            user = get_user_model().objects.select_for_update().get(pk=cast.user_id)
+            cast.user = user
+            if (user.is_staff or user.is_superuser or user.store_memberships.exists()
+                    or not UserProfile.objects.filter(user=user, store=cast.store, role=UserProfile.Role.CAST).exists()):
+                raise ValidationError({"detail": "本人専用アカウントのみ操作できます。"})
+        version = request.data.get("account_version")
+        if not version and CastLoginGuard.objects.filter(cast_id=cast.pk).exists():
+            raise ValidationError({"detail": "削除履歴があるため、最新のキャスト管理画面から発行・再設定してください。"})
+        if deleting or "account_version" in request.data or (cast.user_id and not cast.user.is_active):
+            if version != account_version(cast):
+                raise ValidationError({"detail": "ログイン情報が変わりました。最新の状態を確認してください。"})
+        return cast
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=CastSerializer)
+    @action(detail=True, methods=["post"], url_path="remove-account")
+    @transaction.atomic
+    def remove_account(self, request, pk=None):
+        from uuid import uuid4
+        from .models import CastLoginGuard, CastLoginInvitation
+        from .services.cast_user import record_account_change
+        cast = self._locked_account(request, deleting=True)
+        user = cast.user
+        if not user or not user.is_active:
+            raise ValidationError({"detail": "ログイン情報は未登録です。"})
+        # Keep the user PK for historical references. Retire both credentials and sessions.
+        CastLoginGuard.objects.get_or_create(cast_id=cast.pk)
+        user.is_active = False
+        user.username = f"retired_{uuid4().hex}"
+        user.set_unusable_password()
+        user.save(update_fields=["username", "password", "is_active"])
+        CastLoginInvitation.objects.filter(user=user).delete()
+        record_account_change(cast, request.user, "remove")
+        return Response(self.get_serializer(cast).data)
+
     @action(detail=True, methods=["post"], url_path="provision-account")
     @transaction.atomic
     def provision_account(self, request, pk=None):
-        from .models import CastLoginInvitation
+        from .models import CastLoginGuard, CastLoginInvitation
 
-        cast = Cast.objects.select_for_update().get(pk=self.get_object().pk)
-        if cast.is_booking_queue or (cast.user_id and not UserProfile.objects.filter(
-            user_id=cast.user_id, store=cast.store, role=UserProfile.Role.CAST,
-        ).exists()):
-            return Response({"detail": "このアカウントは発行できません。"}, status=400)
+        from .services.cast_user import record_account_change
+        from django.db import IntegrityError
+        cast = self._locked_account(request)
         serializer = CastAccountProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        resetting = bool(cast.user_id and cast.user.is_active)
         try:
+            if cast.user_id and not resetting:
+                CastLoginGuard.objects.get_or_create(cast_id=cast.pk)
+                cast.user.username = serializer.validated_data["username"]
+                cast.user.save(update_fields=["username"])
             user = provision_cast_account(cast, **serializer.validated_data)
             CastLoginInvitation.objects.update_or_create(
                 user=user, defaults={"store": cast.store, "secret": serializer.validated_data["password"]},
             )
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "このログインIDは使用できません。"}) from exc
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
+        record_account_change(cast, request.user, "reset" if resetting else "issue")
         cast.refresh_from_db()
         return Response(CastSerializer(cast, context={"request": request}).data)
 
@@ -8258,11 +8317,17 @@ class DailySettlementView(APIView):
         if err:
             return err
         from .services.daily_settlement import compute_daily_settlement
+        from .services.close_review import daily_cycle, review_id
+        cycle = daily_cycle(store, d)
         payload = compute_daily_settlement(
             store,
             d,
             allocation_amounts_fn=_allocation_amounts,
         )
+        if payload.get("settlement_status") != "LOCKED":
+            payload["review"] = review_id(store, d, cycle, payload["rows"], payload["totals"])
+            if cycle:
+                payload["totals"] = dict(payload["totals"], review_cycle=cycle)
         forecasts = [] if payload.get("settlement_status") == "LOCKED" else _settlement_forecasts(store, d)
         state = public_ledger(ledger(store, d, payload.get("rows", []), forecasts))
         state["manager"] = getattr(get_request_profile(request), "role", "") == "manager"
@@ -8282,7 +8347,7 @@ class DailySettlementView(APIView):
 @document_object_api_view
 class DailySettlementLockView(APIView):
     """POST /api/op/daily-settlement/lock/ — 清算確定
-    body: { date }
+    body: { reviewed_date, review } or legacy { date, rows, totals }
     確定時点の数値をサーバーで再計算し、改ざん・古い画面の値を保存しない。
     """
     permission_classes = [IsAuthenticated, IsManager]
@@ -8291,8 +8356,8 @@ class DailySettlementLockView(APIView):
         _require_manager(request)
         store = get_user_store(request)
 
-        date_str = request.data.get("date")
-        if not date_str:
+        date_str = request.data.get("reviewed_date", request.data.get("date"))
+        if not isinstance(date_str, str) or not date_str:
             return Response({"detail": "date は必須です"}, status=status.HTTP_400_BAD_REQUEST)
         try:
             d = date_type.fromisoformat(date_str)
@@ -8317,6 +8382,9 @@ class DailySettlementLockView(APIView):
                 d,
                 allocation_amounts_fn=_allocation_amounts,
             )
+            from .services.close_review import changed, daily_cycle, reviewed_day
+            if not reviewed_day(request.data, store, d, daily_cycle(store, d), live_data):
+                return changed(d, "別の営業日に切り替えて戻り、")
             state = ledger(store, d, live_data.get("rows", []), [])
             if any(r["required"] and (not r["closed"] or r["stale"] or r["missing"] or r["unfinished"])
                    for r in state["people"]):

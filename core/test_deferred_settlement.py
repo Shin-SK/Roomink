@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from core.close_test_helpers import day_review
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -133,7 +134,7 @@ class DeferredSettlementTests(TestCase):
 
     def test_locked_daily_amounts_survive_expense_change_with_and_without_checklist(self):
         self.checkout()
-        locked = self.manager_client.post('/api/op/daily-settlement/lock/', {'date': str(self.day)}, format='json')
+        locked = self.manager_client.post('/api/op/daily-settlement/lock/', day_review(self.manager_client, str(self.day)), format='json')
         self.assertEqual(locked.status_code, 200, locked.data)
         self.fixed.amount = 8000
         self.fixed.save()

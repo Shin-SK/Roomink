@@ -4,6 +4,7 @@ import io
 from core.models import Cast, CastDailyCheckout, CastExpense, DailySettlement, ShiftAssignment
 from core.services.sales import settlement_store_share
 from core import test_sales_allocation
+from core.close_test_helpers import day_review
 from django.test import TestCase
 
 
@@ -20,7 +21,7 @@ class SettlementDisplayTest(TestCase):
         self.assertEqual([r['cast_id'] for r in before.data['rows']], [self.cast.pk])
         exported = self.manager_client.get(f'/api/op/daily-settlement/export/?date={self.day}')
         self.assertNotIn(absent.name, exported.content.decode('utf-8-sig'))
-        locked = self.manager_client.post('/api/op/daily-settlement/lock/', {'date': str(self.day)}, format='json')
+        locked = self.manager_client.post('/api/op/daily-settlement/lock/', day_review(self.manager_client, str(self.day)), format='json')
         self.assertEqual(locked.status_code, 200, locked.data)
         self.assertEqual(self.manager_client.get(url).data['rows'], before.data['rows'])
 

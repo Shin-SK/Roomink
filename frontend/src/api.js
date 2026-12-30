@@ -271,6 +271,7 @@ export const api = {
   opOrderCastAck: (id) => request('POST', `/op/orders/${id}/cast-ack/`),
 
   getCastInvitation: id => request('POST', `/casts/${id}/login-invitation/`, {}),
+  removeCastAccount: (id, account_version) => request('POST', `/casts/${id}/remove-account/`, { account_version }),
   provisionCastAccount: (id, body) => request(
     'POST',
     `/casts/${id}/provision-account/`,
