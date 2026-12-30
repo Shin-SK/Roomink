@@ -301,6 +301,19 @@ class CtiInboundAuthenticationTest(RoomankOpsSmokeTestBase):
 
         self.assertFalse(CallLog.objects.filter(contact_id=self.payload["contact_id"]).exists())
 
+    def test_cti_key_cutover_preserves_one_call_and_retires_old_key(self):
+        with patch.dict("os.environ", CTI_SHARED_TOKEN="old", CTI_SHARED_TOKEN_NEXT="new"):
+            self.assertEqual(self.post("old").status_code, 201)
+            self.assertEqual(self.post("new").status_code, 200)
+            for invalid in (None, "", "other", "é"):
+                self.assertEqual(self.post(invalid).status_code, 403)
+        with patch.dict("os.environ", CTI_SHARED_TOKEN="new", CTI_SHARED_TOKEN_NEXT=""):
+            self.assertEqual(self.post("old").status_code, 403)
+            self.assertEqual(self.post("new").status_code, 200)
+        with patch.dict("os.environ", CTI_SHARED_TOKEN="", CTI_SHARED_TOKEN_NEXT="new"):
+            self.assertEqual(self.post("new").status_code, 403)
+        self.assertEqual(CallLog.objects.filter(contact_id=self.payload["contact_id"]).count(), 1)
+
     def test_unset_empty_and_whitespace_configuration_fail_closed(self):
         responses = []
         for configured_value in (None, "", "   "):
