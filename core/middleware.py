@@ -1,10 +1,10 @@
 """Ingress checks that run before Roomink handles an API request."""
 
-from secrets import compare_digest
-
 from django.conf import settings
 from django.http import JsonResponse
 from django.utils.cache import add_never_cache_headers
+
+from .ingress_keys import matches_ingress_key
 
 
 class ApiNoStoreMiddleware:
@@ -43,7 +43,7 @@ class CloudflareOriginLockMiddleware:
         if settings.CLOUDFLARE_ORIGIN_LOCK_ENABLED:
             supplied = request.META.get(self.header_name, "")
             expected = settings.CLOUDFLARE_ORIGIN_SECRET
-            if not compare_digest(supplied, expected):
+            if not matches_ingress_key(supplied, expected, settings.CLOUDFLARE_ORIGIN_SECRET_NEXT):
                 return JsonResponse(
                     {"detail": "Origin access is restricted."},
                     status=403,

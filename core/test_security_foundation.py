@@ -31,6 +31,18 @@ class StoreCatalogPrivacyTest(TestCase):
 
 
 class CloudflareOriginLockTest(TestCase):
+    @override_settings(CLOUDFLARE_ORIGIN_LOCK_ENABLED=True)
+    def test_origin_key_cutover(self):
+        client = APIClient()
+        for current, pending, accepted in [
+            ("old", "", {"old"}), ("old", "new", {"old", "new"}),
+            ("new", "", {"new"}), ("", "new", set()), ("old", " ", {"old"}),
+        ]:
+            with self.settings(CLOUDFLARE_ORIGIN_SECRET=current, CLOUDFLARE_ORIGIN_SECRET_NEXT=pending):
+                for value in ("old", "new", "other", "", " ", "é"):
+                    response = client.get("/api/health/", HTTP_X_ROOMINK_ORIGIN_SECRET=value)
+                    self.assertEqual(response.status_code, 200 if value in accepted else 403)
+
     @override_settings(
         CLOUDFLARE_ORIGIN_LOCK_ENABLED=True,
         CLOUDFLARE_ORIGIN_SECRET="test-origin-secret",

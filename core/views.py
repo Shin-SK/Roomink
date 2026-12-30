@@ -6495,10 +6495,11 @@ class CsvImportTemplateView(APIView):
 # ──────────────────────────────────────
 
 def _is_valid_cti_token(token):
-    configured_token = os.getenv("CTI_SHARED_TOKEN", "")
-    if not configured_token.strip():
-        return False
-    return secrets.compare_digest(str(token or ""), configured_token)
+    from .ingress_keys import matches_ingress_key
+
+    return matches_ingress_key(
+        token, os.getenv("CTI_SHARED_TOKEN", ""), os.getenv("CTI_SHARED_TOKEN_NEXT", ""),
+    )
 
 
 def _record_inbound_call(*, contact_id, store_phone, from_phone):
